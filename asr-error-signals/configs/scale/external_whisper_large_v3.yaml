@@ -1,0 +1,11 @@
+# Stage 1/2 on external corpora (evaluation only; never used for fitting).
+run_name: external_whisper_large_v3
+model: openai/whisper-large-v3
+corpora: [fairspeech, edacc, coraal]
+group_scheme: first_language
+seed: 13
+dtype: float16
+batch_size: 32
+utts_per_shard: 4000
+coraal_cap_hours: 20
+budget: {stage12_gpu_hours: 6}

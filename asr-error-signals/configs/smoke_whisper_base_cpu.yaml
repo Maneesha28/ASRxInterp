@@ -1,0 +1,16 @@
+# Local CPU smoke test of the code path (fake TTS data). Not a scientific run.
+run_name: smoke_whisper_base
+model: openai/whisper-base
+corpora: [l2arctic, cmu_arctic]
+group_scheme: native
+seed: 13
+device: auto
+dtype: float16          # falls back to float32 on CPU
+batch_size: 8
+num_workers: 0
+utts_per_shard: 100
+acts: {sweep_fraction: 0.5}
+ablation: {n_avg_utts: 50}
+probes: {n_boot: 50}
+patching: {subset: g2, g2_dev_pairs: 20, e1_fp32_sample: 5}
+confidence: {dro_outer_iters: 30}

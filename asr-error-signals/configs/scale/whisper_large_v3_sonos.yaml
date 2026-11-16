@@ -1,0 +1,11 @@
+# Stages 3-6 on Sonos adults with the eight dialect groups (reuses Stage 1/2 outputs of the _main run).
+run_name: scale_whisper_large_v3_sonos
+model: openai/whisper-large-v3
+corpora: [sonos]
+group_scheme: sonos_dialect
+seed: 13
+dtype: float16
+batch_size: 32
+utts_per_shard: 4000
+confidence: {external_corpora: [fairspeech, edacc, coraal]}
+patching: {max_instances: 10000, pairs_per_shard: 500}

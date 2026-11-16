@@ -1,0 +1,897 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ASR Error Signals</title>
+<meta name="description" content="Project viewer for Proposal B: do ASR models' internal 'this word is wrong' signals work equally well for every speaker group?">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="top">
+  <div class="top-inner">
+    <div class="title-row">
+      <div>
+        <h1>ASR Error Signals: Project Viewer</h1>
+        <span class="sub">Proposal B: group invariance of internal error signals in speech recognition</span>
+      </div>
+      <button class="theme-btn" id="themeBtn" type="button" aria-label="Toggle colour theme">Theme</button>
+    </div>
+    <nav class="tabs" role="tablist" id="tabs">
+      <button role="tab" data-tab="overview">Overview</button>
+      <button role="tab" data-tab="data">Data &amp; groups</button>
+      <button role="tab" data-tab="stage1">1 · Decode &amp; label</button>
+      <button role="tab" data-tab="stage2">2 · Hidden states</button>
+      <button role="tab" data-tab="stage3">3 · Probes (RQ1)</button>
+      <button role="tab" data-tab="stage4">4 · Transfer (RQ2)</button>
+      <button role="tab" data-tab="stage5">5 · Patching (RQ3)</button>
+      <button role="tab" data-tab="stage6">6 · Fair confidence (RQ4)</button>
+      <button role="tab" data-tab="rigor">Rigor &amp; tests</button>
+      <button role="tab" data-tab="running">Running it</button>
+      <button role="tab" data-tab="issues">Open issues</button>
+    </nav>
+  </div>
+</header>
+
+<main>
+
+<!-- ============================================================ OVERVIEW -->
+<section class="tab" id="overview" role="tabpanel">
+  <h2>Does the model know when it's wrong, and is that knowledge equally reliable for everyone?</h2>
+  <p class="lede">Speech recognisers make more mistakes for some speakers (non-native speakers, some regional dialects,
+    children). This project asks a follow-up question. Inside the model, there may be a signal that says "this word is
+    probably wrong". Does that signal work equally well for every group of speakers? Where in the model do group-specific
+    errors come from? Can the signal give a fairer confidence score?</p>
+
+  <div class="card">
+    <h4>A concrete picture</h4>
+    <p>Two people read the same sentence: <em>"For the twentieth time that evening the two men shook hands."</em></p>
+    <div class="grid g2">
+      <div>
+        <span class="pill">Speaker A · US English</span>
+        <p class="mono" style="margin-top:6px">for the 20th time that evening the two men shook hands</p>
+      </div>
+      <div>
+        <span class="pill">Speaker B · L1 Mandarin</span>
+        <p class="mono" style="margin-top:6px">for the 20th time that evening the two <span style="color:var(--bad);font-weight:700">man</span> shook hands</p>
+      </div>
+    </div>
+    <p style="margin-top:10px">For speaker B the model wrote <b>man</b> instead of <b>men</b>. This project asks:</p>
+    <ul class="tight">
+      <li>Did the model's hidden activations "know" that <b>man</b> was shaky, even if its output probability looked confident? (RQ1)</li>
+      <li>Would a detector trained on US speakers catch that error, or does it only work on the speakers it was trained on? (RQ2)</li>
+      <li>Where inside the decoder does B's version diverge from A's: in what it hears, or in what it expects? (RQ3)</li>
+      <li>Can we build a confidence score that flags errors equally well for both speakers? (RQ4)</li>
+    </ul>
+    <p class="illus">Illustrative example.</p>
+  </div>
+
+  <h3>The four research questions</h3>
+  <div class="grid g2">
+    <div class="card rq"><span class="tag">RQ1 · STAGE 3</span>
+      <h4>Can correctness be read from hidden states?</h4>
+      <p>Train a simple linear classifier ("probe") on one internal vector per word to predict "this word is wrong".
+        Does it beat the model's own output probabilities?</p>
+      <p class="illus">Output: AUROC per model, layer and group, against baselines.</p></div>
+    <div class="card rq"><span class="tag">RQ2 · STAGE 4</span>
+      <h4>Does a probe trained on one group transfer to another?</h4>
+      <p>If not, why? We split the loss into <b>noise</b> (the signal is weaker for that group), <b>rotation</b> (the
+        signal points in a different direction) and <b>shift</b> (it is offset).</p>
+      <p class="illus">Output: transfer matrix and its decomposition.</p></div>
+    <div class="card rq"><span class="tag">RQ3 · STAGE 5</span>
+      <h4>Where do group-specific errors enter the decoder?</h4>
+      <p>Same sentence, two speakers, one right and one wrong. Swap internal components from the right speaker into the
+        wrong speaker's run and see which swap fixes the error.</p>
+      <p class="illus">Output: restoration map by layer and component, and the mix of error types by group.</p></div>
+    <div class="card rq"><span class="tag">RQ4 · STAGE 6</span>
+      <h4>Can the internal signal give a fairer confidence estimate?</h4>
+      <p>Train confidence estimators that protect the worst-served group, and test them on corpora they have never seen.</p>
+      <p class="illus">Output: worst-group AUROC, calibration gap, and error-catch parity across groups.</p></div>
+  </div>
+
+  <h3>The pipeline at a glance</h3>
+  <p>Each stage is one script, writes one report, and has acceptance tests that must pass before the next stage runs.
+    Click a stage to read about it.</p>
+  <div class="flow">
+    <a class="step" href="#data"><span class="num">STAGE 0</span><span class="name">Manifests &amp; splits</span><span class="what">Corpora become one table; every speaker goes to exactly one split.</span></a>
+    <a class="step" href="#stage1"><span class="num">STAGE 1</span><span class="name">Decode &amp; label</span><span class="what">Transcribe, align to the reference, label every word right or wrong.</span></a>
+    <a class="step" href="#stage2"><span class="num">STAGE 2</span><span class="name">Hidden states</span><span class="what">Save internal vectors per word; ablate the audio.</span></a>
+    <a class="step" href="#stage3"><span class="num">STAGE 3</span><span class="name">Error probes</span><span class="what">Predict "wrong" from vectors; compare with baselines.</span></a>
+    <a class="step" href="#stage4"><span class="num">STAGE 4</span><span class="name">Transfer</span><span class="what">Train on group i, test on group j; decompose the gap.</span></a>
+    <a class="step" href="#stage5"><span class="num">STAGE 5</span><span class="name">Patching</span><span class="what">Swap components between speakers; classify error regimes.</span></a>
+    <a class="step" href="#stage6"><span class="num">STAGE 6</span><span class="name">Fair confidence</span><span class="what">Worst-group-robust estimators; external tests.</span></a>
+  </div>
+
+  <h3>What stays fixed</h3>
+  <div class="grid g3">
+    <div class="card"><h4>Frozen models</h4><p>No ASR model is fine-tuned. We only add small probes, calibrators and
+      read-only hooks.</p></div>
+    <div class="card"><h4>Existing data</h4><p>No new recordings or annotations. Corpora are used as delivered.</p></div>
+    <div class="card"><h4>Pilot first</h4><p>Whisper small on L2-ARCTIC + CMU ARCTIC runs end to end before any
+      scaling. Two gates (G1, G2) must pass first.</p></div>
+  </div>
+
+  <h3>Models</h3>
+  <div class="table-wrap"><table>
+    <tr><th>Model</th><th>Type</th><th>Checkpoint</th><th>Stages</th></tr>
+    <tr><td>Whisper small / medium / large-v3</td><td>Encoder-decoder, generates text tokens</td><td><code>openai/whisper-*</code></td><td>1–6</td></tr>
+    <tr><td>wav2vec2-large-960h</td><td>CTC, predicts a character per audio frame</td><td><code>facebook/wav2vec2-large-960h</code></td><td>1–4</td></tr>
+    <tr><td>Qwen2-Audio (optional)</td><td>Audio LLM</td><td><code>Qwen/Qwen2-Audio-7B</code></td><td>not implemented</td></tr>
+  </table></div>
+</section>
+
+<!-- ============================================================ DATA -->
+<section class="tab" id="data" role="tabpanel">
+  <div class="stage-head"><h2>Stage 0 · Data, groups and splits</h2><span class="pill">scripts/stage_0_manifests.py</span></div>
+  <p class="lede">Every corpus is converted to one manifest with the same columns. Every speaker is assigned to exactly
+    one of three splits. Split discipline is what makes the later numbers trustworthy.</p>
+
+  <h3>The three splits</h3>
+  <div class="grid g3">
+    <div class="card"><span class="pill dev">development</span>
+      <p style="margin-top:8px">Used to <b>choose</b> everything: layers, penalties, thresholds, calibrators. You may look at it as
+        often as you like.</p></div>
+    <div class="card"><span class="pill conf">confirmation</span>
+      <p style="margin-top:8px">Touched <b>once</b>, for the final numbers. Nothing is tuned on it. It works like a sealed
+        exam paper.</p></div>
+    <div class="card"><span class="pill ext">external</span>
+      <p style="margin-top:8px">Fair-Speech, CORAAL, EdAcc. <b>Never</b> used to fit or calibrate anything; only to test whether
+        results hold on different speech.</p></div>
+  </div>
+
+  <div class="figure card">
+    <svg viewBox="0 0 760 210" role="img" aria-label="Speakers assigned to splits">
+      <text x="10" y="22" font-size="13" font-weight="700">L2-ARCTIC: per first language, 4 speakers (2 female, 2 male)</text>
+      <g font-size="12">
+        <g transform="translate(10,36)">
+          <text x="0" y="16" class="muted">Arabic</text>
+          <rect x="90" y="0" width="70" height="26" rx="5" class="devf"/><text x="125" y="17" text-anchor="middle">SKA ♀</text>
+          <rect x="166" y="0" width="70" height="26" rx="5" class="devf"/><text x="201" y="17" text-anchor="middle">ABA ♂</text>
+          <rect x="242" y="0" width="70" height="26" rx="5" class="conff"/><text x="277" y="17" text-anchor="middle">ZHAA ♀</text>
+          <rect x="318" y="0" width="70" height="26" rx="5" class="conff"/><text x="353" y="17" text-anchor="middle">YBAA ♂</text>
+        </g>
+        <g transform="translate(10,70)">
+          <text x="0" y="16" class="muted">Mandarin</text>
+          <rect x="90" y="0" width="70" height="26" rx="5" class="devf"/><text x="125" y="17" text-anchor="middle">♀</text>
+          <rect x="166" y="0" width="70" height="26" rx="5" class="devf"/><text x="201" y="17" text-anchor="middle">♂</text>
+          <rect x="242" y="0" width="70" height="26" rx="5" class="conff"/><text x="277" y="17" text-anchor="middle">♀</text>
+          <rect x="318" y="0" width="70" height="26" rx="5" class="conff"/><text x="353" y="17" text-anchor="middle">♂</text>
+          <text x="400" y="17" class="muted">… and Hindi, Korean, Spanish, Vietnamese</text>
+        </g>
+        <text x="10" y="126" font-size="13" font-weight="700">CMU ARCTIC: 4 US English speakers</text>
+        <g transform="translate(10,136)">
+          <rect x="90" y="0" width="70" height="26" rx="5" class="devf"/><text x="125" y="17" text-anchor="middle">bdl ♂</text>
+          <rect x="166" y="0" width="70" height="26" rx="5" class="devf"/><text x="201" y="17" text-anchor="middle">clb ♀</text>
+          <rect x="242" y="0" width="70" height="26" rx="5" class="conff"/><text x="277" y="17" text-anchor="middle">rms ♂</text>
+          <rect x="318" y="0" width="70" height="26" rx="5" class="conff"/><text x="353" y="17" text-anchor="middle">slt ♀</text>
+        </g>
+        <rect x="100" y="182" width="16" height="12" rx="3" class="devf"/><text x="122" y="192">development</text>
+        <rect x="220" y="182" width="16" height="12" rx="3" class="conff"/><text x="242" y="192">confirmation</text>
+        <text x="350" y="192" class="muted">Which F/M goes to development is fixed by a seeded hash.</text>
+      </g>
+    </svg>
+    <div class="cap">The pilot split. Every sentence is read by every speaker (parallel text), which Stage 5 relies on.
+      The L2-ARCTIC assignment shown for Arabic is an example; the real one comes from the seeded hash.</div>
+  </div>
+
+  <h3>Corpora and their roles</h3>
+  <div class="table-wrap"><table>
+    <tr><th>Corpus</th><th>Speech</th><th>Role</th><th>Split rule</th></tr>
+    <tr><td>L2-ARCTIC + CMU ARCTIC</td><td>Read sentences; 24 non-native + 4 US speakers; same 1,132 prompts</td><td>Pilot, patching, pronunciation-label validation</td><td>Per L1: 1F + 1M development. CMU: bdl, clb development</td></tr>
+    <tr><td>Sonos Voice Control Bias</td><td>Music voice commands; 8 US dialect groups; adults and children</td><td>Main corpus for group claims</td><td>Official train+dev → development; test → confirmation</td></tr>
+    <tr><td>Matched Common Voice subset</td><td>Read text, matched speakers</td><td>Gender comparison on parallel text</td><td>Speakers 50/50 by hash</td></tr>
+    <tr><td>Fair-Speech, CORAAL, EdAcc</td><td>Varied, including conversational</td><td>External evaluation only</td><td>external</td></tr>
+  </table></div>
+
+  <h3>Groups</h3>
+  <div class="grid g3">
+    <div class="card"><h4>Pilot</h4><p><b>native</b> (CMU) vs <b>non-native</b> (L2-ARCTIC). First language is exploratory
+      because there are only 4 speakers per L1.</p></div>
+    <div class="card"><h4>Sonos</h4><p>Southern, Western, Inland North, New England, Mid Atlantic, Midland, LatinX, Asian.
+      Adults are primary; children are analysed separately.</p></div>
+    <div class="card"><h4>Reference group</h4><p>The group with the lowest development WER. It is <b>measured</b>, not
+      assumed. Stage 5 draws its "right" speakers from it.</p></div>
+  </div>
+  <div class="note"><b>Minimum size.</b> Inferential claims need at least 20 speakers in a group. Smaller groups (every
+    group in the pilot) are reported descriptively.</div>
+  <div class="note warn"><b>Rule 5.</b> Group labels never enter a model's inputs. They are used only to sample, weight
+    the loss, and evaluate. The code asserts this by column name.</div>
+
+  <h3>Manifest row (one per utterance)</h3>
+<pre>utt_id        l2arctic/ABA/arctic_a0001
+corpus        l2arctic          speaker_id   ABA
+audio_path    …/ABA/wav/arctic_a0001.wav   duration_s 3.4
+ref_text      Author of the danger trail Philip Steels etc
+sentence_id   9c1f…  (hash of the normalized text: same id for every speaker of this sentence)
+split         development       native  False   first_language Arabic   gender M
+has_phone_annotation  True      (L2-ARCTIC annotated subset)</pre>
+  <h3>Stage 0 acceptance tests</h3>
+  <ul class="tight">
+    <li>Each speaker maps to exactly one split; zero overlap is <b>asserted</b> in code.</li>
+    <li>Every <code>sentence_id</code> in a parallel corpus has at least two speakers.</li>
+    <li>Speakers, utterances and hours per corpus, split and group are printed. <b>A human reviews this table</b> before scaling.</li>
+  </ul>
+</section>
+
+<!-- ============================================================ STAGE 1 -->
+<section class="tab" id="stage1" role="tabpanel">
+  <div class="stage-head"><h2>Stage 1 · Decode, align and label every word</h2><span class="pill">scripts/stage_1_decode.py</span><span class="pill">stage_1_finalize.py</span></div>
+  <p class="lede">The output is one table per model and corpus, with one row for every word the model wrote. Each row
+    holds the word's confidence features and whether the word was correct. Every later stage starts from this table.</p>
+
+  <h3>Step 1: Greedy decoding</h3>
+  <p>Whisper generates one token at a time and always picks the most likely token: greedy search, no sampling, no
+    temperature fallback, no prompt. For each generated token we keep three numbers from its probability distribution:</p>
+  <dl class="kv card">
+    <dt>log-prob</dt><dd>log P(chosen token): how much probability the model gave to what it wrote</dd>
+    <dt>entropy</dt><dd>how spread out the distribution is (high = unsure among many options)</dd>
+    <dt>margin</dt><dd>log-prob of the best token minus the second best (small = a near tie)</dd>
+  </dl>
+
+  <h3>Step 2: Tokens become words</h3>
+  <p>Whisper's tokens are sub-word pieces. A token whose text starts with a space (shown as <code>Ġ</code>) begins a new
+    word; following pieces without a space attach to it. The decoder sequence starts with four special tokens. We keep
+    their positions, because Stage 2 indexes everything in the full sequence. <b>Hover a word</b> to see its tokens.</p>
+  <div class="widget">
+    <div class="wtitle">Tokens to words (real output from the CPU smoke test)</div>
+    <div class="tokens" id="tokWords"></div>
+    <div id="tokWordInfo" class="readout">Hover a token.</div>
+    <p class="illus" style="margin-top:8px">whisper-base on synthetic TTS audio of "Author of the danger trail, Philip
+      Steels, etc." Note that punctuation attaches to the preceding word.</p>
+  </div>
+
+  <h3>Step 3: Normalize and align to the reference</h3>
+  <p>Both sides are normalized the same way: Unicode NFKC, lowercase, and punctuation stripped except apostrophes inside
+    words. The word lists are then aligned with <code>jiwer</code> (Levenshtein). Each hypothesis word gets a label:</p>
+  <div class="align-row" id="alignDemo"></div>
+  <div class="grid g4" style="margin-top:6px">
+    <div class="card"><span class="pill ok">hit</span><p style="margin-top:6px">Same word as the reference → <b>label 1 (correct)</b></p></div>
+    <div class="card"><span class="pill bad">sub</span><p style="margin-top:6px">A different word in place of a reference word → <b>label 0 (wrong)</b>. The reference word is stored.</p></div>
+    <div class="card"><span class="pill bad">ins</span><p style="margin-top:6px">An extra word with no reference counterpart → <b>label 0 (wrong)</b></p></div>
+    <div class="card"><span class="pill">del</span><p style="margin-top:6px">A reference word the model skipped. It has no hypothesis word, so it goes in a <b>separate deletions table</b>.</p></div>
+  </div>
+  <p class="illus">The alignment above is the real smoke-test output for that utterance; "the" was inserted and "Steele's" substituted for "Steels". The deletion
+    is an illustrative addition.</p>
+  <div class="note"><b>Why only hypothesis words?</b> A confidence score can only be attached to something the model
+    produced. Deletions are real errors, but no word exists to score, so they are counted separately.</div>
+
+  <h3>Step 4: Confidence features per word</h3>
+  <p>A word made of several tokens combines its token probabilities in several ways. Here is the word
+    <code>Steele's,</code>:</p>
+  <div class="figure card">
+    <svg viewBox="0 0 640 190" role="img" aria-label="Token probabilities for one word">
+      <g id="confBars"></g>
+    </svg>
+    <div class="table-wrap"><table>
+      <tr><th>Feature</th><th>Definition</th><th class="num">Value</th></tr>
+      <tr><td><code>conf_min</code></td><td>lowest token probability: the weakest link</td><td class="num" id="cMin"></td></tr>
+      <tr><td><code>conf_mean</code></td><td>mean token probability</td><td class="num" id="cMean"></td></tr>
+      <tr><td><code>conf_prod</code></td><td>product: the probability of the whole word</td><td class="num" id="cProd"></td></tr>
+      <tr><td><code>conf_last</code></td><td>probability of the last token (here the comma!)</td><td class="num" id="cLast"></td></tr>
+    </table></div>
+    <div class="cap illus">Illustrative probabilities. Note how <code>conf_last</code> can look confident just because the
+      word ends with an easy comma; this is why several summaries are kept.</div>
+  </div>
+  <p>Each row also stores lexical features (word frequency on the Zipf scale, length, position in the sentence, whether it
+    is an artist or song name in Sonos) and acoustic ones (duration, speech rate, a rough SNR estimate). Stage 3 uses
+    these as <b>baselines</b>.</p>
+
+  <h3>One row of the word table</h3>
+<pre>utt_id l2arctic/ABA/arctic_a0001   word_idx 7   word_raw "Steele's,"   word_norm steele's
+tok_start 12  tok_end 16  n_tokens 5
+label 0   error_type sub   ref_word steels   ref_idx 6
+conf_min 0.35  conf_mean 0.71  conf_prod 0.11  conf_last 0.97  ent_mean 1.2  ent_max 2.6  margin_min 0.3
+word_freq 1.9  word_len 8  position_frac 0.88  is_name False
+utt_duration 3.4  utt_n_words 9  speech_rate 2.6  snr_est 31.0
+prior_lp_produced_sil …  audio_dep_sil …       ← added by Stage 2</pre>
+  <p class="illus">Illustrative values.</p>
+
+  <h3>wav2vec2 is different</h3>
+  <p>wav2vec2 predicts one character (or "blank") per 20 ms audio frame. Repeats collapse, blanks drop, and the
+    <code>|</code> character separates words. A word's "span" is its frames, from the first to the last non-blank frame.
+    Confidence is the mean of the top frame probability over that span.</p>
+
+  <h3>Acceptance tests</h3>
+  <div class="table-wrap"><table>
+    <tr><th>Test</th><th>What it checks</th></tr>
+    <tr><td>A1</td><td>Whisper large-v3 error rates are near published figures (non-native ≤ 15%, native ≤ 3% WER). Otherwise stop.</td></tr>
+    <tr><td>A2</td><td>Hits, subs, insertions and deletions summed over the tables equal jiwer's corpus totals.</td></tr>
+    <tr><td>A3</td><td>Word spans cover every text token exactly once.</td></tr>
+    <tr><td>A4</td><td>100 random aligned utterances per corpus are written to a file for a human to check the labels.</td></tr>
+    <tr><td>A5</td><td>WER per group, model and corpus, with speaker counts.</td></tr>
+    <tr><td>cross-check</td><td>WER with Whisper's own English normalizer must be within 1 point of ours.</td></tr>
+  </table></div>
+</section>
+
+<!-- ============================================================ STAGE 2 -->
+<section class="tab" id="stage2" role="tabpanel">
+  <div class="stage-head"><h2>Stage 2 · Hidden states and audio ablations</h2><span class="pill">same GPU pass as Stage 1</span></div>
+  <p class="lede">For every word we save what the decoder was "thinking" just before and just after writing it. We
+    also measure how much the word depended on the audio, by replaying the decoder with the audio removed.</p>
+
+  <h3>Teacher forcing: replaying the decoder</h3>
+  <p>After decoding, we feed the full decoded sequence back into the model in one pass. This is called teacher forcing.
+    It gives the decoder's internal vectors at every position and every layer at once. The state at position
+    <i>t</i> is the one that predicts token <i>t+1</i>.</p>
+  <div class="note ok"><b>Sanity checks.</b> B1: the replay's top choice equals the decoded token at ≥ 99.9% of positions.
+    B2: its log-probabilities match generation within half-precision tolerance. In the smoke test both matched at 100%,
+    to within 2×10⁻⁵.</div>
+
+  <h3>The two word states: <span style="color:var(--warn)">pre</span> and <span style="color:var(--ok)">post</span></h3>
+  <div class="widget">
+    <div class="wtitle">Pick a word to see which positions are stored</div>
+    <div class="tokens" id="prePost"></div>
+    <div id="prePostInfo" class="readout">Click a word.</div>
+    <div class="grid g2" style="margin-top:10px">
+      <div><span class="pill warn">pre = position i − 1</span><p style="margin-top:6px;font-size:.92rem">The state that predicts
+        the word's <b>first</b> sub-token, before the model has committed to the word. Does the model already "sense"
+        trouble coming?</p></div>
+      <div><span class="pill ok">post = position j</span><p style="margin-top:6px;font-size:.92rem">The state after the whole word
+        has been consumed. Does the model "regret" what it just wrote?</p></div>
+    </div>
+  </div>
+
+  <h3>Which layers are stored</h3>
+  <div class="figure card">
+    <svg viewBox="0 0 700 150" role="img" aria-label="Decoder layers stored">
+      <g id="layerViz"></g>
+    </svg>
+    <div class="cap">Whisper small has 12 decoder blocks (hidden-state indices 0 = embeddings … 12 = final). Highlighted:
+      the seven fixed depths stored for <b>every</b> word (25%, 37.5% … 100% of depth). A random 10% of development
+      utterances (the "sweep subset") stores <b>all</b> layers, so Stage 3 can choose the best layer.</div>
+  </div>
+
+  <h3>Audio ablations: what does the decoder predict with no audio?</h3>
+  <p>We run the same replay twice more, with the encoder output (the "audio") replaced by:</p>
+  <div class="grid g2">
+    <div class="card"><h4>Silence</h4><p>The encoder's output for 30 seconds of digital silence.</p></div>
+    <div class="card"><h4>Average audio</h4><p>The mean encoder output over 1,000 random development utterances: audio-shaped
+      but with no specific content.</p></div>
+  </div>
+  <p>At each word's <b>pre</b> position this gives four new columns:</p>
+  <dl class="kv card">
+    <dt>prior_lp_produced</dt><dd>log-prob of the produced word's first token <i>without</i> audio: does the language model alone favour it?</dd>
+    <dt>prior_lp_reference</dt><dd>same, for the correct reference word (substitutions only)</dd>
+    <dt>real_lp_reference</dt><dd>log-prob of the reference word <i>with</i> the real audio</dd>
+    <dt>audio_dep</dt><dd>KL divergence between the real and the no-audio distributions: how much the audio moved the prediction</dd>
+  </dl>
+  <div class="figure card">
+    <svg viewBox="0 0 680 200" role="img" aria-label="Example distributions with and without audio">
+      <g id="ablViz"></g>
+    </svg>
+    <div class="cap illus">Illustrative. The prompt says <i>"Gad, your letter came just in time"</i> and the model writes
+      "God". With the audio removed, the decoder still strongly prefers "God" over the rare "Gad", so prior_support is
+      large and positive. The error is plausibly <b>prior-completed</b>: driven by expectation rather than by misheard
+      audio. Stage 5 formalises this.</div>
+  </div>
+  <div class="note ok"><b>B4 "ablation bites".</b> The produced tokens' log-probs must be clearly lower without audio. In
+    the smoke test the average dropped from −0.45 to −5.3 (silence) and −5.0 (average audio).</div>
+
+  <h3>Storage</h3>
+  <p>16-bit float arrays, one per layer and state, in shards of at most 50,000 words, plus an index mapping each row to
+    <code>(utt_id, word_idx)</code>. B3 checks that stored rows match word-table rows exactly.</p>
+</section>
+
+<!-- ============================================================ STAGE 3 -->
+<section class="tab" id="stage3" role="tabpanel">
+  <div class="stage-head"><h2>Stage 3 · Word-level error probes</h2><span class="pill dev">RQ1</span><span class="pill">scripts/stage_3_probes.py</span></div>
+  <p class="lede">Can a straight line through a hidden vector separate wrong words from right ones? And does it add
+    anything beyond the model's own output probabilities?</p>
+
+  <h3>The probe</h3>
+  <div class="grid g2">
+    <div class="card">
+      <p>A <b>logistic regression</b> on one hidden vector (e.g. 768 numbers for Whisper small):</p>
+      <div class="formula">P(wrong) = σ(w · h + b)</div>
+      <ul class="tight">
+        <li>Features standardized using the training fold only</li>
+        <li>L2 penalty chosen from {10⁻⁴ … 1} on a speaker-grouped validation split</li>
+        <li>Balanced class weights (errors are rare)</li>
+        <li>Full-batch L-BFGS on GPU, ≤ 200 iterations</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h4>Why linear?</h4>
+      <p>A linear probe can only find information that is plainly written in the vector. A deep classifier could learn
+        to <i>compute</i> correctness itself, and then we couldn't say the model "knew". It is also cheap enough to fit
+        thousands of times.</p>
+    </div>
+  </div>
+
+  <h3>How we score: AUROC</h3>
+  <p>Each word gets a score ("how likely wrong"). AUROC is the probability that a randomly chosen <b>wrong</b> word gets
+    a higher score than a randomly chosen <b>correct</b> one. 0.5 = coin flip, 1.0 = perfect ranking. It doesn't care
+    about thresholds or about how rare errors are.</p>
+  <div class="widget">
+    <div class="wtitle">AUROC from score distributions</div>
+    <div class="controls">
+      <label>Separation between groups <input type="range" id="aucSep" min="0" max="3" step="0.05" value="1.2"></label>
+      <span>AUROC = <span class="big" id="aucVal"></span></span>
+    </div>
+    <div class="grid g2">
+      <svg viewBox="0 0 360 200" id="aucDens" role="img" aria-label="Score distributions"></svg>
+      <svg viewBox="0 0 220 200" id="aucRoc" role="img" aria-label="ROC curve"></svg>
+    </div>
+    <p class="illus">Green: scores of correct words. Orange: scores of wrong words. Right: the ROC curve; AUROC is the area under it.</p>
+  </div>
+
+  <h3>Baselines: ruling out boring explanations</h3>
+  <p>A probe could score well for uninteresting reasons. Each baseline is fitted on exactly the same splits:</p>
+  <div class="table-wrap"><table>
+    <tr><th>Name</th><th>Features</th><th>What it rules out</th></tr>
+    <tr><td><b>B-out</b></td><td>conf_min, conf_mean, conf_last, ent_mean, ent_max, margin_min, n_tokens</td><td>"The probe only re-reads the output probabilities."</td></tr>
+    <tr><td><b>B-lex</b></td><td>word frequency, length, position, is_name, hashed word identity (65,536 buckets)</td><td>"The probe only learns that some words are error-prone."</td></tr>
+    <tr><td><b>B-ac</b></td><td>duration, speech rate, SNR</td><td>"The probe only detects bad audio."</td></tr>
+    <tr><td><b>B-all</b></td><td>all of the above</td><td>The combined shortcut</td></tr>
+    <tr><td><b>Control task</b></td><td>Hidden state, labels shuffled within each word type</td><td>Probe capacity: should fall to ≈ 0.5</td></tr>
+  </table></div>
+
+  <div class="card rq">
+    <span class="tag">HEADLINE QUANTITY</span>
+    <div class="formula">ΔAUROC = AUROC(hidden state + B-out) − AUROC(B-out)</div>
+    <p>If this is reliably above zero, the hidden state carries error information the output distribution does not:
+      "the model knows more than it shows". The same is computed against B-all.</p>
+  </div>
+
+  <h3>Protocol</h3>
+  <div class="grid g3">
+    <div class="card"><span class="pill dev">development</span><h4>1. Layer sweep</h4><p>On the sweep subset: every layer × {pre,
+      post}, 5-fold cross-validation <b>grouped by speaker</b>. Pick the layer and state with the best mean AUROC.</p></div>
+    <div class="card"><span class="pill dev">dev</span> → <span class="pill conf">conf</span><h4>2. Main fit</h4><p>Train on all
+      development speakers at the chosen layer, with groups weighted equally. Evaluate once on confirmation speakers,
+      pooled and per group.</p></div>
+    <div class="card"><span class="pill">parallel text</span><h4>3. Sentence control</h4><p>Train and test sentences are also
+      disjoint, so the probe cannot memorise "sentence 412 is hard".</p></div>
+  </div>
+  <div class="figure card">
+    <svg viewBox="0 0 640 230" role="img" aria-label="Illustrative layer sweep">
+      <g id="sweepViz"></g>
+    </svg>
+    <div class="cap illus">What a layer-sweep plot looks like (illustrative shape, not a result). Error information
+      often peaks in middle-to-late layers.</div>
+  </div>
+
+  <h3>Metrics and uncertainty</h3>
+  <ul class="tight">
+    <li>AUROC and AUPRC, pooled and per group</li>
+    <li>Calibration slope and intercept after Platt scaling, fitted on development out-of-fold scores</li>
+    <li>95% intervals from 1,000 <b>speaker-clustered</b> bootstrap resamples, paired when comparing methods (see the Rigor tab)</li>
+  </ul>
+
+  <div class="card" style="border-left:4px solid var(--warn)">
+    <h4>Gate G1 (pilot)</h4>
+    <p>Does the hidden state add to B-out on confirmation speakers, with a 95% interval that excludes zero?</p>
+    <ul class="tight">
+      <li><b>Yes</b> → Stages 4 and 6 use the probe.</li>
+      <li><b>No</b> → drop the claim "the model knows more than it shows" and carry B-out forward. Transfer and patching still stand.</li>
+    </ul>
+    <p class="illus">G1 doesn't stop the run; it decides which score the next stages use.</p>
+  </div>
+</section>
+
+<!-- ============================================================ STAGE 4 -->
+<section class="tab" id="stage4" role="tabpanel">
+  <div class="stage-head"><h2>Stage 4 · Cross-group transfer</h2><span class="pill dev">RQ2</span><span class="pill">scripts/stage_4_transfer.py</span></div>
+  <p class="lede">Train an error detector on one group's speakers and test it on another's. When it gets worse, is it
+    because the other group's signal is weaker, because it points in a different direction, or because it is offset?</p>
+
+  <h3>The transfer matrix</h3>
+  <p>One probe per group, trained on that group's development speakers. To keep the comparison fair, every group gets the
+    <b>same number</b> of wrong and correct training words (the smallest group's counts). Each probe is tested on every
+    group's confirmation speakers.</p>
+  <div class="formula">T[i, j] = AUROC of the probe trained on group i, tested on group j</div>
+
+  <div class="widget">
+    <div class="wtitle">Decompose the transfer gap</div>
+    <p style="font-size:.92rem">Edit the matrix. The diagonal (blue) is each group's own probe on its own speakers.</p>
+    <div class="grid g2">
+      <div>
+        <div class="matrix">
+          <span></span><span class="h">test: native</span><span class="h">test: non-native</span>
+          <span class="rh">train: native</span><input id="t00" class="diag" value="0.88"><input id="t01" value="0.76">
+          <span class="rh">train: non-native</span><input id="t10" value="0.84"><input id="t11" class="diag" value="0.81">
+        </div>
+      </div>
+      <div id="nrOut" style="font-size:.92rem"></div>
+    </div>
+    <p class="illus">Default numbers are illustrative.</p>
+  </div>
+
+  <div class="grid g3">
+    <div class="card"><h4>Noise N(i, j)</h4><div class="formula">T[i,i] − T[j,j]</div><p>Even group j's <i>own</i> probe ranks j's
+      errors worse than group i's probe ranks i's. The error signal is simply <b>weaker</b> for group j.</p></div>
+    <div class="card"><h4>Rotation R(i, j)</h4><div class="formula">T[j,j] − T[i,j]</div><p>How much group j loses by using
+      group i's probe instead of its own. The signal exists for j but <b>points elsewhere</b>. This is the
+      group-specific part.</p></div>
+    <div class="card"><h4>They add up</h4><div class="formula">T[i,i] − T[i,j] = N + R</div><p>The total drop from "home" to
+      "away" splits exactly into the two.</p></div>
+  </div>
+
+  <h3>Shift: what AUROC can't see</h3>
+  <p>AUROC only measures ranking. A probe can rank perfectly but be systematically offset: it says "30% chance wrong"
+    when the truth is 10%. To measure shift:</p>
+  <ol class="tight">
+    <li>Calibrate the probe (Platt scaling) on group i.</li>
+    <li>Choose the threshold that flags 10% of group i's words.</li>
+    <li>On group j, report the calibration intercept, the flag rate and the miss rate at that threshold.</li>
+    <li>Refit <b>only the intercept</b> on 200 held-out words from group j and report how much of the gap closes. If most
+      of it closes, the problem was a cheap-to-fix offset.</li>
+  </ol>
+
+  <h3>Geometry: are the detectors pointing the same way?</h3>
+  <div class="figure card">
+    <svg viewBox="0 0 620 200" role="img" aria-label="Probe weight vectors and cosine similarity">
+      <g id="geoViz"></g>
+    </svg>
+    <div class="cap">Cosine similarity between probe weight vectors (and between the "wrong minus correct" mean
+      differences). It is compared with a <b>split-half ceiling</b>: two probes trained on disjoint halves of the
+      <i>same</i> group's speakers, 20 random halvings. Two groups can't be expected to agree more than a group agrees
+      with itself.</div>
+  </div>
+
+  <h3>Distance (exploratory)</h3>
+  <p>How acoustically different are two groups? We take the distance between their average middle-encoder-layer states,
+    scaled by within-group spread. Does it predict N or R across pairs (rank correlation)?</p>
+
+  <h3>Controls</h3>
+  <div class="grid g3">
+    <div class="card"><h4>Parallel text</h4><p>Test only on sentences both groups read, so differences can't come from
+      different words.</p></div>
+    <div class="card"><h4>Random groups</h4><p>Shuffle speakers into fake groups and rerun. N and R should be zero within
+      their intervals (test D3).</p></div>
+    <div class="card"><h4>Other architectures</h4><p>Repeat T and N for wav2vec2: does the pattern hold in a very different model?</p></div>
+  </div>
+  <div class="note warn"><b>Low power.</b> A group with fewer than 500 wrong words is marked low-powered. Expect this for
+    large-v3 on the best-served groups, because it makes very few errors there.</div>
+</section>
+
+<!-- ============================================================ STAGE 5 -->
+<section class="tab" id="stage5" role="tabpanel">
+  <div class="stage-head"><h2>Stage 5 · Speaker-contrast patching and error regimes</h2><span class="pill dev">RQ3</span><span class="pill">Whisper only</span><span class="pill">scripts/stage_5_patching.py</span></div>
+  <p class="lede">Two people read the same sentence. The model gets a word right for one and wrong for the other. Where
+    inside the decoder does that difference come from? And was the error caused by weak audio evidence or by the
+    model's own expectations?</p>
+
+  <h3>5.1 · Canonical text and forced-prefix errors</h3>
+  <p>For each sentence, take the most common <b>fully correct</b> token sequence <code>C</code> any speaker got. Then
+    teacher-force <code>C</code> for <b>every</b> speaker of that sentence. Every speaker now sees an identical text
+    prefix, and only the audio differs.</p>
+  <div class="card">
+    <div class="tokens" id="forcedDemo"></div>
+    <div class="grid g2">
+      <div><span class="pill ok">right</span> at a word: the top choice at t is <code>C[k]</code>, with probability ≥ 0.5</div>
+      <div><span class="pill bad">wrong</span> at a word: the top choice at t is something else</div>
+    </div>
+    <p class="illus" style="margin-top:8px">Illustrative: at the position predicting "men", speaker A's top choice is
+      "men" (0.91); speaker B's is "man".</p>
+  </div>
+  <p>We report how many forced-prefix errors are also errors in free decoding, and vice versa. If the overlap is low, the
+    analysis is restricted to errors that are wrong both ways.</p>
+
+  <h3>5.2 · Pairs</h3>
+  <p>An <b>error instance</b> is (sentence, word, speaker B who is wrong there). For each one, pick up to 2 speakers A who
+    are right there from the <b>reference group</b> (cross-group pairs) and up to 2 from B's <b>own group</b>
+    (within-group pairs, the baseline for ordinary speaker variation).</p>
+
+  <h3>5.3 · Patching</h3>
+  <p>Each decoder block adds three things to a running "residual stream": a <b>self-attention</b> output (reads earlier
+    text), a <b>cross-attention</b> output (reads the audio) and a <b>feed-forward</b> output. We run A and B, cache those
+    vectors, then rerun B while overwriting one of them with A's version.</p>
+  <div class="figure card">
+    <svg viewBox="0 0 760 300" role="img" aria-label="Residual stream and patching">
+      <g id="residViz"></g>
+    </svg>
+    <div class="cap">Because both runs see identical text, the <b>only</b> way the audio difference can enter is through
+      cross-attention. If you patch every cross-attention output at every position up to t, B's run must become exactly
+      A's. That is test E1, the main correctness check for the hooks.</div>
+  </div>
+
+  <h4>Measuring the effect: restoration</h4>
+  <p>Let c be the correct token and b be B's wrong top choice. Then logit difference <code>LD = logit(c) − logit(b)</code>.</p>
+  <div class="formula">restoration = (LD_patched − LD_B) / (LD_A − LD_B)</div>
+  <div class="widget">
+    <div class="wtitle">Restoration calculator</div>
+    <div class="controls">
+      <label>LD_A (A's run) <input type="number" id="ldA" value="4.0" step="0.1"></label>
+      <label>LD_B (B's run) <input type="number" id="ldB" value="-1.5" step="0.1"></label>
+      <label>LD_patched <input type="range" id="ldP" min="-4" max="6" step="0.1" value="2.0"></label>
+    </div>
+    <svg viewBox="0 0 640 90" id="restViz" role="img" aria-label="Restoration scale"></svg>
+    <div id="restOut" class="readout"></div>
+    <p class="illus" style="margin-top:6px">0 = the patch did nothing; 1 = the patch fully turned B into A. Pairs whose gap
+      LD_A − LD_B is below 1 logit are excluded, because the ratio becomes unstable.</p>
+  </div>
+
+  <h4>Patch sets</h4>
+  <div class="table-wrap"><table>
+    <tr><th>Patch set</th><th>What is replaced in B's run</th><th>Question</th></tr>
+    <tr><td>Single layer</td><td>One component at one layer, position t</td><td>Where is the decisive information read?</td></tr>
+    <tr><td>Cumulative</td><td>Cross-attention at layers 1…l, and l…L</td><td>Which depth range, if spread out?</td></tr>
+    <tr><td>Position-only ceiling</td><td>Cross-attention, all layers, position t only</td><td>How much arrives at the word itself vs. through earlier tokens?</td></tr>
+    <tr><td>Full ceiling</td><td>Cross-attention, all layers, all positions ≤ t</td><td>Must give restoration 1.0 (E1)</td></tr>
+    <tr><td>Heads</td><td>One attention head's slice at the 3 best layers</td><td>Is it a few specific heads?</td></tr>
+  </table></div>
+
+  <h4>Controls</h4>
+  <div class="grid g4">
+    <div class="card"><h4>Within-group</h4><p>A and B from the same group: ordinary speaker variation.</p></div>
+    <div class="card"><h4>Placebo</h4><p>A's vector from a <i>different sentence</i>, same layer and position.</p></div>
+    <div class="card"><h4>Random vector</h4><p>B's own vector plus a random direction of the same size as A−B.</p></div>
+    <div class="card"><h4>Reverse</h4><p>Patch B into A: how much of A's correctness is destroyed?</p></div>
+  </div>
+
+  <div class="card" style="border-left:4px solid var(--warn)">
+    <h4>Gate G2 (pilot, 200 development pairs)</h4>
+    <p>E1 and E2 pass, and the best single-layer or cumulative cross-attention restoration beats the placebo, with an
+      interval that excludes zero. Otherwise stop and report.</p>
+  </div>
+
+  <h3>5.4 · Error regimes: misheard or expected?</h3>
+  <p>This uses the Stage 2 ablation columns, so no new GPU work is needed.</p>
+  <div class="formula">prior_support = prior_lp_produced − prior_lp_reference</div>
+  <p>Positive prior_support means that even with the audio removed, the decoder already prefers what it wrote over the
+    correct word.</p>
+  <div class="figure card">
+    <svg viewBox="0 0 620 300" role="img" aria-label="Error regime quadrants">
+      <g id="regimeViz"></g>
+    </svg>
+    <div class="cap illus">Illustrative scatter. Each dot is a wrong word.</div>
+  </div>
+  <div class="grid g2">
+    <div class="card"><span class="pill warn">prior-completed</span><p style="margin-top:6px">prior_support &gt; 0 <b>and</b>
+      audio_dep below the development median. The model filled in what it expected and barely listened. These tend to
+      be <b>confidently wrong</b>.</p></div>
+    <div class="card"><span class="pill">evidence-limited</span><p style="margin-top:6px">Everything else. The audio pushed the
+      prediction, but toward the wrong word: the model genuinely misheard.</p></div>
+  </div>
+  <h4>Validation with pronunciation labels</h4>
+  <p>L2-ARCTIC has phone-level annotations marking where a speaker substituted, deleted or added a sound. A word is
+    <b>deviant</b> if any of its phones is marked, and <b>canonical</b> otherwise. Prediction: among wrong words,
+    <b>canonical</b> words (pronounced fine, yet still misrecognised) should have <b>higher</b> prior_support, because
+    the model's expectations, not the audio, caused the error. This is tested with a mixed model that has a random
+    intercept per speaker.</p>
+  <p>Then compare the share of prior-completed errors across groups. If one group's errors are mostly prior-completed,
+    the model is overriding those speakers with its expectations.</p>
+</section>
+
+<!-- ============================================================ STAGE 6 -->
+<section class="tab" id="stage6" role="tabpanel">
+  <div class="stage-head"><h2>Stage 6 · A fairer confidence estimate</h2><span class="pill dev">RQ4</span><span class="pill">scripts/stage_6_confidence.py</span></div>
+  <p class="lede">A confidence score is used to decide which words to send for human checking. If it catches 80% of
+    errors for one group but 40% for another, the second group gets worse service twice. Can the internal signal,
+    trained to protect the worst group, do better?</p>
+
+  <h3>Seven estimators</h3>
+  <div class="table-wrap"><table>
+    <tr><th>ID</th><th>Estimator</th><th>Role</th></tr>
+    <tr><td>S1</td><td>conf_min from the output distribution</td><td>Raw baseline: what systems use today</td></tr>
+    <tr><td>S2</td><td>S1 + Platt scaling</td><td>Calibrated baseline</td></tr>
+    <tr><td>S3</td><td>B-out logistic model</td><td>Best output-only score</td></tr>
+    <tr><td>S4</td><td>Hidden-state probe, pooled training</td><td>Standard probe</td></tr>
+    <tr><td>S5</td><td>S4 with groups weighted equally</td><td>Balanced probe</td></tr>
+    <tr><td>S6</td><td>S4 trained to minimise the <b>worst group's</b> loss</td><td>Worst-group probe</td></tr>
+    <tr><td>S7</td><td>S6 on hidden state + B-out features</td><td>Combined</td></tr>
+  </table></div>
+  <div class="note warn"><b>No estimator sees a group label as an input.</b> S5–S7 use groups only to weight the loss
+    during training. At test time they score a word from its features alone.</div>
+
+  <h3>How "minimise the worst group's loss" works (group DRO)</h3>
+  <p>Keep one weight per group. At each step, raise the weight of the group currently doing worst
+    (q<sub>g</sub> ← q<sub>g</sub>·exp(η·loss<sub>g</sub>), then renormalise) and refit the probe on the weighted loss. Over time,
+    training effort flows to the group being served worst.</p>
+  <div class="widget">
+    <div class="wtitle">Group weights over training</div>
+    <div class="controls">
+      <label>Step size η <input type="range" id="droEta" min="0.005" max="0.5" step="0.005" value="0.05"></label>
+      <span class="readout" id="droEtaVal"></span>
+      <label>Loss gap between groups <input type="range" id="droGap" min="0" max="0.6" step="0.01" value="0.25"></label>
+    </div>
+    <svg viewBox="0 0 640 220" id="droViz" role="img" aria-label="Group DRO weights over iterations"></svg>
+    <p class="illus">Toy version with fixed group losses. In real training, the losses move as the weights change, so the
+      weights settle where the groups' losses balance. The plan uses η = 0.01.</p>
+  </div>
+
+  <h3>How we evaluate</h3>
+  <div class="grid g3">
+    <div class="card"><h4>Leave one group out</h4><p>Within Sonos: train on seven dialect groups and test on the eighth. Can it
+      protect a group it never saw?</p></div>
+    <div class="card"><h4>External corpora</h4><p>Apply the development-trained estimators <b>unchanged</b> to Fair-Speech, EdAcc
+      and CORAAL. No recalibration.</p></div>
+    <div class="card"><h4>Per-group metrics</h4><p>AUROC; calibration intercept and slope; and, at a pooled budget flagging the
+      least-confident 10% of words, the share of each group's errors caught.</p></div>
+  </div>
+  <div class="figure card">
+    <svg viewBox="0 0 640 230" role="img" aria-label="Error catch rates per group at a 10 percent flag budget">
+      <g id="catchViz"></g>
+    </svg>
+    <div class="cap illus">Illustrative. At the same 10% review budget, an unfair score catches far fewer errors for one
+      group. The summary statistics are the worst-group AUROC, the range of calibration intercepts, and the range of
+      error-catch rates.</div>
+  </div>
+  <div class="card rq"><span class="tag">PRIMARY OUTCOME (RQ4)</span>
+    <div class="formula">worst-group AUROC(S6) − worst-group AUROC(S2)</div>
+    <p>On Fair-Speech, EdAcc and CORAAL, with paired speaker-clustered bootstrap intervals.</p></div>
+  <div class="note"><b>Test F3.</b> With all groups merged into one, S6 must reproduce S4. With one group, "worst group"
+    is the only group. In the smoke test: |ΔAUROC| = 10⁻⁴, score correlation 1.0000.</div>
+</section>
+
+<!-- ============================================================ RIGOR -->
+<section class="tab" id="rigor" role="tabpanel">
+  <h2>Rigor: ground rules, statistics and acceptance tests</h2>
+  <p class="lede">The plan's scientific claims depend on a handful of rules. A result produced by breaking one is
+    unusable, so most of them are enforced as assertions in code.</p>
+
+  <h3>Ground rules</h3>
+  <div class="grid g2">
+    <div class="card"><h4>1 · Models stay frozen</h4><p>Only probes, calibrators and forward hooks are trained or added.</p></div>
+    <div class="card"><h4>2 · External corpora are evaluation only</h4><p>Nothing is fitted on Fair-Speech, CORAAL or EdAcc. Asserted by corpus name (F1).</p></div>
+    <div class="card"><h4>3 · Select on development, report on confirmation</h4><p>Confirmation speakers are touched once.</p></div>
+    <div class="card"><h4>4 · Split by speaker</h4><p>No speaker appears in two splits, or in both train and test of any fit (C1).</p></div>
+    <div class="card"><h4>5 · Group labels never enter inputs</h4><p>Asserted by column name (F2).</p></div>
+    <div class="card"><h4>6 · Pass tests before moving on</h4><p>If a test fails, stop and report. <b>Never tune until it passes.</b></p></div>
+    <div class="card"><h4>7 · Report what was measured</h4><p>Nulls and failures included; config, git commit, seed and versions logged.</p></div>
+    <div class="card"><h4>8 · Benchmark before large jobs</h4><p>Time 500 utterances; stop if the projection exceeds the budget line.</p></div>
+  </div>
+
+  <h3>Why speakers are the unit, not words</h3>
+  <div class="grid g2">
+    <div class="card">
+      <p>Words from the same speaker are not independent: a speaker with a strong accent produces many correlated errors.
+        Treating 30,000 words as 30,000 independent samples would give intervals that are far too narrow.</p>
+      <p>So intervals come from the <b>speaker-clustered bootstrap</b>: resample <i>speakers</i> with replacement (1,000 times),
+        take all their words, and recompute the metric. The middle 95% of results is the interval.</p>
+      <p>When comparing two methods, both are scored on the <b>same</b> resamples (paired), which cancels shared noise.</p>
+    </div>
+    <div class="figure">
+      <svg viewBox="0 0 360 230" role="img" aria-label="Speaker-clustered bootstrap">
+        <g id="bootViz"></g>
+      </svg>
+      <div class="cap">One resample: some speakers are drawn twice, some not at all, and each brings all of their words.</div>
+    </div>
+  </div>
+
+  <h3>More conventions</h3>
+  <ul class="tight">
+    <li>One <b>primary outcome</b> per research question, fixed in advance; everything else is labelled exploratory.</li>
+    <li>Holm correction for multiple comparisons within each research question and model.</li>
+    <li>Mixed-effects logistic models (random intercepts for speaker and sentence) for key contrasts.</li>
+    <li>Always report the counts behind a number: speakers, words, wrong words.</li>
+  </ul>
+
+  <h3>All acceptance tests, with the smoke-test results</h3>
+  <p class="illus">The smoke test ran the real code on CPU with whisper-base and synthetic TTS audio. It checks that the
+    machinery works, not the science.</p>
+  <div class="table-wrap"><table id="testsTable">
+    <tr><th>Test</th><th>Stage</th><th>Checks</th><th>Smoke test</th></tr>
+  </table></div>
+
+  <h3>Primary outcomes</h3>
+  <div class="table-wrap"><table>
+    <tr><th></th><th>Primary outcome</th><th>Where</th></tr>
+    <tr><td>RQ1</td><td>AUROC(hidden + B-out) − AUROC(B-out)</td><td>Whisper large-v3, Sonos adult confirmation speakers</td></tr>
+    <tr><td>RQ2</td><td>Mean rotation R and mean noise N over cross-group pairs</td><td>Same</td></tr>
+    <tr><td>RQ3</td><td>Peak cross-attention restoration − placebo; prior_support for canonical vs deviant words</td><td>Sonos confirmation pairs; L2-ARCTIC annotated</td></tr>
+    <tr><td>RQ4</td><td>Worst-group AUROC of S6 − S2</td><td>Fair-Speech, EdAcc, CORAAL</td></tr>
+  </table></div>
+</section>
+
+<!-- ============================================================ RUNNING -->
+<section class="tab" id="running" role="tabpanel">
+  <h2>Running it: code, outputs and CHPC</h2>
+  <p class="lede">One package (<code>aes</code>), one script per stage, one YAML config per run. Every script is resumable
+    and writes a report.</p>
+
+  <h3>Run order and gates</h3>
+  <div class="table-wrap"><table>
+    <tr><th>Step</th><th>What</th><th>Scope</th><th>Must pass before next</th></tr>
+    <tr><td>0</td><td>Manifests and splits</td><td>All delivered corpora</td><td>Data tests; human reviews count table</td></tr>
+    <tr><td>1</td><td><b>Pilot</b>: Stages 1–5</td><td>Whisper small; L2-ARCTIC + CMU ARCTIC</td><td>A1, G1, G2</td></tr>
+    <tr><td>2</td><td>Stages 1–2 at scale</td><td>3 Whisper models + wav2vec2; all corpora</td><td>Benchmark within budget; B1–B4</td></tr>
+    <tr><td>3</td><td>Stages 3–4</td><td>All models; Sonos primary</td><td>C1–C3, D1–D3</td></tr>
+    <tr><td>4</td><td>Stage 5</td><td>3 Whisper models</td><td>E1–E4</td></tr>
+    <tr><td>5</td><td>Stage 6</td><td>Whisper models</td><td>F1–F3</td></tr>
+  </table></div>
+  <p>Budget: about 72 GPU-hours core on one A100; 150 requested to cover the pilot and reruns.</p>
+
+  <h3>Scripts</h3>
+  <div class="table-wrap"><table>
+    <tr><th>Script</th><th>Does</th></tr>
+    <tr><td><code>stage_0_manifests.py</code></td><td>Manifests, splits, count table</td></tr>
+    <tr><td><code>stage_1_prepare.py</code></td><td>Prints the module tree, checks hook names, computes silence and average-audio encodings</td></tr>
+    <tr><td><code>stage_1_decode.py</code></td><td>Stages 1+2 per shard (<code>--shard N</code>), or <code>--benchmark 500</code>, or <code>--list-shards</code></td></tr>
+    <tr><td><code>stage_1_finalize.py</code></td><td>A1–A5, B1–B4, group WER, reference group, review files</td></tr>
+    <tr><td><code>stage_3_probes.py</code></td><td>Layer sweep, main fit, baselines, controls, G1</td></tr>
+    <tr><td><code>stage_4_transfer.py</code></td><td>T matrix, N/R, geometry, shift, distance, controls</td></tr>
+    <tr><td><code>stage_5_patching.py</code></td><td><code>--step forced | pairs | patch | heads | regimes | report | all</code></td></tr>
+    <tr><td><code>stage_6_confidence.py</code></td><td>S1–S7, per-group, LOGO, external</td></tr>
+    <tr><td><code>make_summary.py</code></td><td><code>results_summary_&lt;run&gt;.md</code></td></tr>
+  </table></div>
+
+  <h3>Exit codes</h3>
+  <div class="grid g3">
+    <div class="card"><span class="pill ok">0</span><p style="margin-top:6px">All tests and blocking gates passed.</p></div>
+    <div class="card"><span class="pill bad">2</span><p style="margin-top:6px">An acceptance test or gate failed. Read the stage report.</p></div>
+    <div class="card"><span class="pill warn">3</span><p style="margin-top:6px">Projected GPU-hours exceed the budget line. Ask before running.</p></div>
+  </div>
+
+  <h3>On CHPC</h3>
+<pre># once, on a login node
+source slurm/env.sh          # edit account / partition / GPU / scratch paths first
+bash slurm/setup_chpc.sh     # conda env, pinned packages, model download, unit tests
+
+# corpora, unchanged:  $AES_RAW/l2arctic/   $AES_RAW/cmu_arctic/
+
+# the pilot as one GPU job
+sbatch -A $AES_ACCOUNT -p $AES_PARTITION --gres=gpu:$AES_GPU slurm/pilot.sbatch
+#   SKIP_A1=1     skip the large-v3 sanity decode
+#   KEEP_GOING=1  continue past failures (diagnosis only)
+
+# after the pilot: array jobs per shard, chained by dependencies
+bash slurm/submit_scale.sh configs/scale/whisper_large_v3_main.yaml</pre>
+
+  <h3>Where outputs land</h3>
+<pre>outputs/words/&lt;model&gt;/&lt;corpus&gt;/shard_XXXX/   words, deletions, utterances, stats
+outputs/acts/&lt;model&gt;/&lt;corpus&gt;/shard_XXXX/    fixed/ and sweep/ float16 arrays + index
+outputs/probes/&lt;model&gt;/&lt;corpus set&gt;/          selection.json, probe_metrics, scores
+outputs/patching/&lt;model&gt;/&lt;corpus set&gt;/        forced_prefix, pairs, patch results
+outputs/reports/stage_N/&lt;run&gt;/report.md        &lt;- read these</pre>
+</section>
+
+<!-- ============================================================ ISSUES -->
+<section class="tab" id="issues" role="tabpanel">
+  <h2>Open issues and decisions needed</h2>
+  <p class="lede">These came up while building and smoke-testing the pipeline. Most look like design questions in the
+    plan rather than code bugs. Per ground rule 6, no threshold was changed to make a test pass.</p>
+
+  <div class="card" style="border-left:4px solid var(--bad)">
+    <h4>1 · The C2 control task will probably fail <span class="pill bad">decision needed</span></h4>
+    <p>Shuffling labels <i>within</i> each word type keeps every word's error rate. A probe that recognises which word it
+      is looking at (hidden states certainly can) still scores well above 0.5. In the smoke test it scored 0.81. A
+      within-word-type AUROC was added as a diagnostic, and it came out at 0.506, which is presumably what the test
+      intends.</p>
+    <p><b>Choose:</b> keep C2 as written, or use the within-type AUROC as the pass criterion.</p>
+  </div>
+  <div class="card" style="border-left:4px solid var(--bad)">
+    <h4>2 · Number words create label noise <span class="pill bad">decision needed</span></h4>
+    <p>The plan's normalization doesn't map numbers or contractions. Reference "twentieth" vs Whisper's "20th", or
+      "i'll" vs "i will", count as errors. ARCTIC prompts contain spelled-out numbers, so the normalizer cross-check will
+      likely fail.</p>
+    <p><b>Option:</b> a per-corpus rule that applies Whisper's number normalizer to both sides. This changes the plan's
+      normalization, so it is your call.</p>
+  </div>
+  <div class="card" style="border-left:4px solid var(--warn)">
+    <h4>3 · The placebo is disruptive, not neutral</h4>
+    <p>A cross-attention vector from a different sentence makes the prediction <i>worse</i> (mean restoration −0.31 in the
+      smoke test). E3 expects about zero. Because gate G2 compares against the placebo, a negative placebo makes G2
+      easier to pass than intended. Consider also requiring that restoration beat zero and the within-group baseline.</p>
+  </div>
+  <div class="card" style="border-left:4px solid var(--warn)">
+    <h4>4 · D3 intervals ignore training variance</h4>
+    <p>Stage 4 intervals resample test speakers but keep the probes fixed. With small training sets, or the pilot's
+      2-speaker native group, random-group N and R can look significant. Option: also bootstrap the training speakers
+      (costs refits).</p>
+  </div>
+  <div class="card" style="border-left:4px solid var(--accent)">
+    <h4>5 · Recorded deviation: the parallel-text control</h4>
+    <p>In ARCTIC every speaker reads every sentence, so "exclude shared test sentences from training" leaves nothing to
+      train on. Instead, shared sentences in one hash-half are test items and training uses the other half.</p>
+  </div>
+  <div class="card" style="border-left:4px solid var(--accent)">
+    <h4>6 · Other notes</h4>
+    <ul class="tight">
+      <li>A1 thresholds are defined for large-v3, so the pilot runs a short large-v3 decode-only job for them.</li>
+      <li>Platt calibrators in Stage 6 use a held-out 20% of development speakers (a recorded deviation).</li>
+      <li>The Sonos, Common Voice and Fair-Speech formats are unverified; these corpora are read from a CSV adapter. The CORAAL and EdAcc parsers are untested on real copies.</li>
+      <li>Qwen2-Audio is not implemented (optional; needs approval).</li>
+      <li>There's no git commit yet, so reports say <code>NO-COMMIT</code>.</li>
+    </ul>
+  </div>
+</section>
+
+<div class="pager"><button type="button" id="prevBtn">← Previous</button><button type="button" id="nextBtn">Next →</button></div>
+</main>
+<footer>Built from the Proposal B execution plan and the <code>asr-error-signals</code> code. Values marked
+  "illustrative" are teaching examples, not results. No real-data results exist yet.</footer>
+<script src="app.js"></script>
+</body>
+</html>

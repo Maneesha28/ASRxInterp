@@ -1,0 +1,11 @@
+run_name: scale_wav2vec2_large_main
+model: facebook/wav2vec2-large-960h
+corpora: [sonos, l2arctic, cmu_arctic, cv_matched]
+group_scheme: corpus_native
+seed: 13
+dtype: float16
+batch_size: 1                   # group-norm feature encoder: run unpadded, one utterance at a time
+num_workers: 8
+utts_per_shard: 4000
+ablation: {enabled: false}
+budget: {stage12_gpu_hours: 2}

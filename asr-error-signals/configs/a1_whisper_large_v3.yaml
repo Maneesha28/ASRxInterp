@@ -1,0 +1,15 @@
+# Acceptance test A1 (error-rate sanity): Whisper large-v3 decode only on L2-ARCTIC + CMU ARCTIC.
+# Stop if non-native WER > 15% or native WER > 3% (McGuire, 2025).
+run_name: a1_whisper_large_v3
+model: openai/whisper-large-v3
+corpora: [l2arctic, cmu_arctic]
+group_scheme: native
+seed: 13
+dtype: float16
+batch_size: 32
+num_workers: 6
+utts_per_shard: 4000
+acts: {enabled: false}
+ablation: {enabled: false}
+a1: {enforce: true, max_nonnative_wer: 0.15, max_native_wer: 0.03}
+budget: {stage12_gpu_hours: 2.0}  # 15 h line x (~31.6k / 270k utterances), decode only

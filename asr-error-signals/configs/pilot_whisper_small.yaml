@@ -1,0 +1,21 @@
+# Pilot (run-order step 1): Whisper small on L2-ARCTIC + CMU ARCTIC, Stages 1-5 (+6 dry run).
+run_name: pilot_whisper_small
+model: openai/whisper-small
+corpora: [l2arctic, cmu_arctic]
+group_scheme: native            # native vs non-native is primary in the pilot
+seed: 13
+dtype: float16
+batch_size: 32
+num_workers: 6
+utts_per_shard: 4000            # ~36k words per shard (< 50,000 cap)
+decode: {num_beams: 1, do_sample: false, language: en, task: transcribe, max_new_tokens: 128}
+acts: {variants: [pre, post], fixed_depths: [0.25, 0.375, 0.5, 0.625, 0.75, 0.875, 1.0], sweep_fraction: 0.10}
+ablation: {enabled: true, n_avg_utts: 1000}
+a1: {enforce: false}            # A1 thresholds are for large-v3; see a1_whisper_large_v3.yaml
+budget: {stage12_gpu_hours: 2.5, benchmark_utts: 500}   # "Stages 1 and 2, Whisper small" line
+patching:
+  subset: g2                    # gate G2: 200 development pairs
+  g2_dev_pairs: 200
+  min_gap: 1.0
+  dtype: float16
+  pairs_per_shard: 500

@@ -1,0 +1,14 @@
+# Local CPU smoke test of the CTC code path (fake TTS data). Not a scientific run.
+run_name: smoke_wav2vec2_base
+model: facebook/wav2vec2-base-960h
+corpora: [l2arctic, cmu_arctic]
+group_scheme: native
+seed: 13
+dtype: float32
+batch_size: 8
+num_workers: 0
+utts_per_shard: 100
+acts: {sweep_fraction: 0.5}
+ablation: {enabled: false}
+checks: {normalizer_tokenizer: openai/whisper-base}
+probes: {n_boot: 50}
