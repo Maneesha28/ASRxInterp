@@ -16,7 +16,14 @@ export AES_SCRATCH=${AES_SCRATCH:-/scratch/general/vast/$USER/aes}
 export AES_RAW=${AES_RAW:-$AES_SCRATCH/data/raw}           # put corpora here, unchanged (read-only)
 export AES_MANIFESTS=${AES_MANIFESTS:-$AES_SCRATCH/data/manifests}
 export AES_OUTPUTS=${AES_OUTPUTS:-$AES_SCRATCH/outputs}
-export HF_HOME=${HF_HOME:-$AES_SCRATCH/hf_cache}
+# All downloaded models and caches live on scratch, never in $HOME. These are set unconditionally,
+# so an HF_HOME from ~/.bashrc cannot send models to the home folder.
+export HF_HOME="/scratch/general/vast/${USER}/huggingface"   # shared Hugging Face hub for all projects
+export HF_HUB_CACHE="${HF_HOME}/hub"
+export XDG_CACHE_HOME=$AES_SCRATCH/cache                     # generic ~/.cache users
+export TORCH_HOME=$AES_SCRATCH/cache/torch
+export MPLCONFIGDIR=$AES_SCRATCH/cache/matplotlib
+export PIP_CACHE_DIR=$AES_SCRATCH/cache/pip
 export AES_ENV=${AES_ENV:-$HOME/software/aes-venv}         # python environment (not on scratch: purge)
 
 # --- Python / torch
