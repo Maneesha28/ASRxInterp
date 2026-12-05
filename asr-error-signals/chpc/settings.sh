@@ -19,11 +19,12 @@ export AES_ENV=${AES_ENV:-$HOME/software/aes-venv}     # the venv (~6 GB, mostly
 # ---------------------------------------------------------------- 2. paths
 # Code is wherever this repo is checked out. Data and outputs go on scratch (~200 GB for the
 # pilot with all layers stored for four models; ~400 GB for the full plan).
-# NOTE: /scratch/general/vast purges files not accessed for 60 days. The results bundle
-# (chpc/4_collect_results.sh) is written to $AES_KEEP, which should be in your home or group space.
+# All results, including the bundle from chpc/4_collect_results.sh, stay on scratch. Nothing large
+# is written to $HOME. NOTE: /scratch/general/vast purges files not accessed for 60 days, so
+# download each bundle to your laptop once it is made.
 export AES_CODE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 export AES_SCRATCH=${AES_SCRATCH:-/scratch/general/vast/$USER/aes}
-export AES_KEEP=${AES_KEEP:-$HOME/aes_results}
+export AES_KEEP=${AES_KEEP:-$AES_SCRATCH/results}
 
 # ---------------------------------------------------------------- 3. throughput on a 140 GB GPU
 # Whisper batch size and data-loader workers. Applied through AES_OVERRIDES to Whisper configs

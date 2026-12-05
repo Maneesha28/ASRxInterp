@@ -15,7 +15,7 @@ acts: {variants: [pre, post], fixed_depths: [0.25, 0.375, 0.5, 0.625, 0.75, 0.87
        all_layers: true}
 ablation: {enabled: true, n_avg_utts: 1000}
 a1: {enforce: false}            # A1 thresholds are for large-v3; see a1_whisper_large_v3.yaml
-budget: {stage12_gpu_hours: 2.5, benchmark_utts: 500}   # "Stages 1 and 2, Whisper small" line
+budget: {stage12_gpu_hours: null, benchmark_utts: 500}   # no time limit (user decision 2026-12-05); the benchmark still reports projected hours
 patching:
   subset: g2                    # gate G2: 200 development pairs
   g2_dev_pairs: 200

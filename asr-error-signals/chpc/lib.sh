@@ -79,7 +79,7 @@ family_of() { if grep -q "^model: .*whisper" "$1"; then echo whisper; else echo 
 # Stages 1-7 (+ summary) for one config. Stage 5 (patching) and Stage 6 (DRO confidence) only
 # for Whisper, matching the plan (wav2vec2 runs Stages 1-4; Stage 7 is extra).
 run_config() {
-  local cfg=$1 stages=${2:-"1 3 4 5 6 7 summary"}
+  local cfg=$1 stages=${2:-"1 3 4 5 6 7 7b summary"}
   local run fam
   run=$(run_name_of "$cfg")
   fam=$(family_of "$cfg")
@@ -98,8 +98,9 @@ run_config() {
       5) [ "$fam" = whisper ] && step "$run" stage5 python scripts/stage_5_patching.py --config "$cfg" --step all ;;
       6) [ "$fam" = whisper ] && step "$run" stage6 python scripts/stage_6_confidence.py --config "$cfg" ;;
       7) step "$run" stage7    python scripts/stage_7_explore.py  --config "$cfg" ;;
-      summary) step "$run" summary python scripts/make_summary.py --config "$cfg" ;;
-      *) echo "unknown stage '$s' (use 1 3 4 5 6 7 summary)"; return 1 ;;
+      7b) step "$run" stage7b  python scripts/stage_7_explore.py  --config "$cfg" --report-stage 7b ;;
+      summary) RERUN=1 step "$run" summary python scripts/make_summary.py --config "$cfg" ;;   # cheap; always refresh
+      *) echo "unknown stage '$s' (use 1 3 4 5 6 7 7b summary)"; return 1 ;;
     esac
   done
   unset AES_OVERRIDES

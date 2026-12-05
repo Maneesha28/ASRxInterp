@@ -222,9 +222,12 @@ def main() -> int:
     # ---------------- Stage 7 headline numbers
     rows = []
     for r in runs:
-        f = rp / "stage_7" / r / "summary.json"
-        if f.exists():
-            s = json.loads(f.read_text())
+        s = {}
+        for st in ("stage_7", "stage_7b"):
+            f = rp / st / r / "summary.json"
+            if f.exists():
+                s.update(json.loads(f.read_text()))
+        if s:
             flat = {"run": r}
             for k, v in s.items():
                 if isinstance(v, dict):
@@ -236,7 +239,7 @@ def main() -> int:
     if rows:
         R7 = pd.DataFrame(rows).T.reset_index()
         R7.to_csv(out / "explore_headlines.csv", index=False)
-        L += ["## Exploratory headline numbers (Stage 7, development CV)", "", R7.to_markdown(index=False), ""]
+        L += ["## Exploratory headline numbers (Stages 7 and 7b, development CV)", "", R7.to_markdown(index=False), ""]
 
     (out / "comparison.md").write_text("\n".join(L) + "\n")
     print(f"wrote {out / 'comparison.md'}")

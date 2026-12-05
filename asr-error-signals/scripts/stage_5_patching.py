@@ -253,7 +253,8 @@ def step_regimes(cfg, rep):
             v = pd.concat(vals)
             write_table(v, rep.dir / "pronunciation_validation")
             rep.add_table("Pronunciation-label validation: prior_support ~ deviant + (1|speaker) "
-                          "(hypothesis: canonical > deviant, i.e. negative 'deviant' coefficient)", v.round(4),
+                          "(hypothesis: canonical > deviant, i.e. negative 'deviant' coefficient). "
+                          "If converged is False for mixedlm, read the ols_cluster rows.", v.round(4),
                           note=f"{len(ann)} wrong words on annotated utterances; "
                                f"{int(ann.deviant.sum())} deviant, {int((1 - ann.deviant).sum())} canonical.")
     else:

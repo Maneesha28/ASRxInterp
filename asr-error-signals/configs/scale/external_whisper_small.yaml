@@ -8,4 +8,4 @@ dtype: float16
 batch_size: 32
 utts_per_shard: 4000
 coraal_cap_hours: 20
-budget: {stage12_gpu_hours: 1}
+budget: {stage12_gpu_hours: null, benchmark_utts: 500}   # no time limit (user decision 2026-12-05); the benchmark still reports projected hours

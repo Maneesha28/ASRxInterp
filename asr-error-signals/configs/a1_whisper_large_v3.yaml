@@ -12,4 +12,4 @@ utts_per_shard: 4000
 acts: {enabled: false}
 ablation: {enabled: false}
 a1: {enforce: true, max_nonnative_wer: 0.15, max_native_wer: 0.03}
-budget: {stage12_gpu_hours: 2.0}  # 15 h line x (~31.6k / 270k utterances), decode only
+budget: {stage12_gpu_hours: null, benchmark_utts: 500}   # no time limit (user decision 2026-12-05); the benchmark still reports projected hours

@@ -87,7 +87,7 @@ fi
 # ---------------------------------------------------------------- 3. per-model pilot runs
 for m in $MODELS; do
   cfg=$(cfg_of "$m") || continue
-  run_config "$cfg" "1 3 4 5 6 7 summary"
+  run_config "$cfg" "1 3 4 5 6 7 7b summary"
 done
 
 # ---------------------------------------------------------------- 4. extra experiments
@@ -112,6 +112,7 @@ if [ "$CONFIRM_EXPLORE" = "1" ]; then
     export AES_OVERRIDES="${o%\}}, run_name: ${base}_explore_confirm, explore: {eval: confirmation}}"
     state_set "${base}_explore_confirm" ok
     step "${base}_explore_confirm" stage7 python scripts/stage_7_explore.py --config "$cfg"
+    step "${base}_explore_confirm" stage7b python scripts/stage_7_explore.py --config "$cfg" --report-stage 7b
     unset AES_OVERRIDES
   done
 fi

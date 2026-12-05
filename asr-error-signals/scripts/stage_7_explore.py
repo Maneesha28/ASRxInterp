@@ -21,6 +21,12 @@ Analyses (--analyses, default all):
   mlp               a small nonlinear probe vs the linear probe (is the signal linear?)
   deletions         can the state after word i predict that a reference word is missing next?
 
+Stage 7b (--report-stage 7b; default analyses = the two controls below):
+  lexical           is the probe's gain just word identity? Adds output+word-identity baseline (B-lexout), an
+                    embedding-layer probe, AUROC among occurrences of the same word, and words never seen in training
+  wer_matched       is the group gap an accuracy effect? WER bands, speaker trends, utterance-WER matching, and
+                    the noise/rotation split repeated for low-WER and high-WER speakers
+
 Usage: python scripts/stage_7_explore.py --config CFG [--analyses a b ...]
 """
 from __future__ import annotations
@@ -54,8 +60,10 @@ from aes.stats.metrics import auroc, auroc_within_type, calibration, platt_apply
 
 ALL = ["scores", "error_types", "confident_errors", "conditional", "budgets", "calibration", "speakers",
        "layer_profile", "logit_lens", "mlp", "deletions"]
+CONTROLS = ["lexical", "wer_matched"]   # Stage 7b (--report-stage 7b)
 SCORES = ["B-out", "probe", "probe+B-out"]
-NEEDS_SCORES = {"error_types", "confident_errors", "conditional", "budgets", "calibration", "speakers"}
+NEEDS_SCORES = {"error_types", "confident_errors", "conditional", "budgets", "calibration", "speakers", "wer_matched",
+                "lexical"}
 
 
 # ============================================================================ helpers
@@ -68,6 +76,13 @@ def savefig(fig, path_no_ext):
 
 def ci(fn, spk, nb, seed):
     pt, lo, hi, _ = bootstrap_ci(fn, spk, nb, seed)
+    return pt, lo, hi
+
+
+def ci_strat(fn, spk, strata, nb, seed):
+    """Speaker bootstrap that resamples speakers within each stratum (e.g. group), so every
+    resample keeps both groups even when one group has only two speakers."""
+    pt, lo, hi, _ = bootstrap_ci(fn, spk, nb, seed, strata=strata)
     return pt, lo, hi
 
 
@@ -752,21 +767,388 @@ def an_deletions(c: Ctx):
                     f"{n_start} deletions at the start of an utterance have no preceding word and are excluded.")
 
 
+# ============================================================================ Stage 7b: controls
+# These two analyses answer the two cautions from the Whisper-small pilot:
+#   lexical     is the probe's gain over output confidence just word identity ("some words are often wrong")?
+#   wer_matched is the group gap in error detection a group effect, or an accuracy (WER) effect?
+LEX_SCORES = ["B-out", "B-lexout", "probe0+B-out", "probe+B-out", "probe+B-lexout"]
+LEX_GAINS = [("probe+B-lexout", "B-lexout", "gain over output + word identity (main lexical control)"),
+             ("probe+B-out", "probe0+B-out", "gain of the chosen layer over the embedding layer"),
+             ("probe+B-out", "B-out", "gain over output confidence (as in Stage 3, for reference)")]
+
+
+def _type_half(words: pd.Series, seed: int) -> np.ndarray:
+    """Assign each word TYPE (not token) to half 0 or 1, deterministically."""
+    u = pd.unique(words.astype(str))
+    m = {w: int(hash_unit("typehalf", seed, w) < 0.5) for w in u}
+    return words.astype(str).map(m).to_numpy()
+
+
+def _unseen_scores(c: Ctx, fs: str, dev, Hd, conf, Hc, l2: float) -> np.ndarray:
+    """Scores for evaluation words whose word type never occurs in the training words.
+    Word types are split into two halves; a model trained on one half scores the other.
+    In dev_cv mode this is crossed with speaker folds, so speakers are disjoint too."""
+    need_h = fs.startswith("probe")
+    hd = _type_half(dev.word_norm, c.seed)
+    if c.mode == "confirmation":
+        hc = _type_half(conf.word_norm, c.seed)
+        out = np.full(len(conf), np.nan)
+        for h in (0, 1):
+            tr, te = hd != h, hc == h
+            _, s = c.trainer.fit_score(dev[tr], conf[te], fs, Hd[tr] if need_h else None,
+                                       Hc[te] if need_h else None, group_balanced=c.gb, l2=l2,
+                                       what=f"unseen {fs} half {h}")
+            out[te] = s
+        return out
+    spk = dev.spk.to_numpy()
+    k = min(int(c.ex["n_folds"]), len(np.unique(spk)))
+    folds = speaker_folds(spk, k, c.seed)
+    out = np.full(len(dev), np.nan)
+    for f in range(k):
+        for h in (0, 1):
+            tr, te = (folds != f) & (hd != h), (folds == f) & (hd == h)
+            if not te.any():
+                continue
+            _, s = c.trainer.fit_score(dev[tr], dev[te], fs, Hd[tr] if need_h else None,
+                                       Hd[te] if need_h else None, group_balanced=c.gb, l2=l2,
+                                       what=f"unseen {fs} fold {f} half {h}")
+            out[te] = s
+    return out
+
+
+def an_lexical(c: Ctx):
+    dfm, H = attach_hidden(c.cfg, c.df, c.layer, c.state)
+    l0 = sorted(c.layers_avail.get(c.state, [c.layer]))[0]
+    dfm0, H0 = attach_hidden(c.cfg, c.df, l0, c.state)
+    assert len(dfm0) == len(dfm) and (dfm0.utt_id.values == dfm.utt_id.values).all() and \
+        (dfm0.word_idx.values == dfm.word_idx.values).all(), "layer-0 rows do not line up with the chosen layer"
+    dev, Hd, conf, Hc = c.split(dfm, H)
+    _, Hd0, _, Hc0 = c.split(dfm0, H0)
+    Ev = conf if c.mode == "confirmation" else dev
+    l2 = dict(getattr(c, "l2", None) or {})
+    S = {}
+    for fs in LEX_SCORES:
+        real = "probe+B-out" if fs == "probe0+B-out" else fs
+        h_d, h_c = (Hd0, Hc0) if fs == "probe0+B-out" else (Hd, Hc)
+        _, s, l2[fs] = c.score(real, dev, h_d, conf, h_c, l2=l2.get(fs))
+        S[fs] = s
+        print(f"[7b] lexical {fs}: AUROC={auroc(Ev.y.to_numpy(), s):.4f} (l2={l2[fs]})", flush=True)
+    y, spk, wt = Ev.y.to_numpy(), Ev.spk.to_numpy(), Ev.word_norm.astype(str).to_numpy()
+    rows, rows_wt = [], []
+    for sc, g, m in group_sets(Ev, c.schemes):
+        if y[m].sum() < 5:
+            continue
+        yy, sp, tt = y[m], spk[m], wt[m]
+        for fs in LEX_SCORES:
+            ss = S[fs][m]
+            pt, lo, hi = ci(lambda ix: auroc(yy[ix], ss[ix]), sp, c.nb, c.seed)
+            rows.append({"scheme": sc, "group": g, "score": fs, "auroc": pt, "ci_lo": lo, "ci_hi": hi,
+                         "n_errors": int(yy.sum()), "n_speakers": int(len(np.unique(sp)))})
+            pt, lo, hi = ci(lambda ix: auroc_within_type(yy[ix], ss[ix], tt[ix]), sp, max(50, c.nb // 4), c.seed)
+            rows_wt.append({"scheme": sc, "group": g, "score": fs, "auroc_within_word_type": pt, "ci_lo": lo,
+                            "ci_hi": hi, "n_errors": int(yy.sum())})
+        for a, b, what in LEX_GAINS:
+            sa, sb = S[a][m], S[b][m]
+            pt, lo, hi = ci(lambda ix: auroc(yy[ix], sa[ix]) - auroc(yy[ix], sb[ix]), sp, c.nb, c.seed)
+            rows.append({"scheme": sc, "group": g, "score": f"{a} minus {b}", "auroc": pt, "ci_lo": lo,
+                         "ci_hi": hi, "n_errors": int(yy.sum()), "n_speakers": int(len(np.unique(sp))),
+                         "meaning": what})
+    T, W = pd.DataFrame(rows), pd.DataFrame(rows_wt)
+    write_table(T, c.rep.dir / "lexical_control")
+    write_table(W, c.rep.dir / "lexical_within_type")
+    c.rep.add_table(f"Word-identity control (layer {c.layer} {c.state}; embedding layer = {l0})", T.round(4),
+                    note="B-lexout = output confidence + word frequency, length, position, name flag and the word's "
+                         "identity (hashed). probe0 = the same probe on the embedding layer, which holds little more "
+                         "than the word itself. If 'probe+B-lexout minus B-lexout' stays clearly above zero, the hidden "
+                         "state knows about errors beyond which word it is.")
+    c.rep.add_table("AUROC among occurrences of the same word only", W.round(4),
+                    note="Each word type is scored separately and the results are averaged (weighted by count). Word "
+                         "identity cannot help here, so any score above 0.5 separates right from wrong readings of the "
+                         "same word. Compare probe+B-out with B-out and with probe0+B-out.")
+    # unseen word types
+    U = {}
+    for fs in ["B-out", "probe", "probe+B-out"]:
+        U[fs] = _unseen_scores(c, fs, dev, Hd, conf, Hc, l2.get(fs) or c.l2.get(fs, 1e-2))
+        print(f"[7b] unseen-type {fs}: AUROC={auroc(y, U[fs]):.4f}", flush=True)
+    rows = []
+    for sc, g, m in group_sets(Ev, c.schemes):
+        if y[m].sum() < 5:
+            continue
+        yy, sp = y[m], spk[m]
+        for fs, s in U.items():
+            ss = s[m]
+            pt, lo, hi = ci(lambda ix: auroc(yy[ix], ss[ix]), sp, c.nb, c.seed)
+            rows.append({"scheme": sc, "group": g, "score": fs, "auroc": pt, "ci_lo": lo, "ci_hi": hi,
+                         "n_errors": int(yy.sum())})
+        sa, sb = U["probe+B-out"][m], U["B-out"][m]
+        pt, lo, hi = ci(lambda ix: auroc(yy[ix], sa[ix]) - auroc(yy[ix], sb[ix]), sp, c.nb, c.seed)
+        rows.append({"scheme": sc, "group": g, "score": "probe+B-out minus B-out", "auroc": pt, "ci_lo": lo,
+                     "ci_hi": hi, "n_errors": int(yy.sum())})
+    Tu = pd.DataFrame(rows)
+    write_table(Tu, c.rep.dir / "lexical_unseen_words")
+    c.rep.add_table("Words never seen in training (word types split in two halves)", Tu.round(4),
+                    note="Every evaluated word belongs to a word type that does not occur in the training words, so "
+                         "the probe cannot have memorized how error-prone that word is. A gain over B-out here is "
+                         "error knowledge that generalizes to new words.")
+    pooled = T[(T.scheme == "all")].set_index("score").auroc
+    c.summary["lexical"] = {k: float(pooled[k]) for k in pooled.index}
+    pu = Tu[(Tu.scheme == "all")].set_index("score").auroc
+    c.summary["unseen_words"] = {k: float(pu[k]) for k in pu.index}
+
+
+def _wer_tables(c: Ctx):
+    """Per-utterance and per-speaker WER from Stage 1."""
+    _, _, utts, _ = load_stage1(c.cfg)
+    man = load_manifests(c.cfg.paths, c.cfg.corpora)
+    man["spk"] = man.corpus + ":" + man.speaker_id.astype(str)
+    u = utts.merge(man[["utt_id", "spk"]], on="utt_id")
+    u["n_err"] = u.subs + u.dels + u.ins
+    u["utt_wer"] = u.n_err / u.n_ref_words.clip(lower=1)
+    s = u.groupby("spk").agg(n_err=("n_err", "sum"), ref=("n_ref_words", "sum")).reset_index()
+    s["wer"] = s.n_err / s.ref.clip(lower=1)
+    return u[["utt_id", "utt_wer"]], s[["spk", "wer"]]
+
+
+def _subsample(y: np.ndarray, n_pos: int, n_neg: int, seed: int) -> np.ndarray:
+    rng = np.random.default_rng(seed)
+    pos, neg = np.flatnonzero(y == 1), np.flatnonzero(y == 0)
+    take = np.concatenate([rng.choice(pos, min(n_pos, len(pos)), replace=False),
+                           rng.choice(neg, min(n_neg, len(neg)), replace=False)])
+    return np.sort(take)
+
+
+def an_wer_matched(c: Ctx):
+    E = c.E.copy()
+    uw, sw = _wer_tables(c)
+    E = E.merge(uw, on="utt_id", how="left").merge(sw, on="spk", how="left")
+    gw = E.groupby("group").apply(lambda d: d.drop_duplicates("spk").wer.mean(), include_groups=False)
+    ref = str(gw.idxmin())
+    others = [str(g) for g in gw.index if str(g) != ref]
+    # speaker WER bands: each non-reference group split at its median speaker WER
+    E["band"] = E.group.astype(str)
+    band_info = []
+    for g in others:
+        sp = E[E.group.astype(str) == g].drop_duplicates("spk")[["spk", "wer"]].sort_values("wer")
+        cut = float(sp.wer.median())
+        low = set(sp.spk[sp.wer <= cut])
+        mg = (E.group.astype(str) == g).to_numpy()
+        E.loc[mg, "band"] = np.where(E.spk[mg].isin(low), f"{g}:low-WER", f"{g}:high-WER")
+        for b, ss in ((f"{g}:low-WER", sp[sp.wer <= cut]), (f"{g}:high-WER", sp[sp.wer > cut])):
+            band_info.append({"band": b, "n_speakers": len(ss), "wer_min": ss.wer.min(), "wer_max": ss.wer.max(),
+                              "speakers": " ".join(ss.spk)})
+    rs = E[E.group.astype(str) == ref].drop_duplicates("spk")
+    band_info.insert(0, {"band": ref, "n_speakers": len(rs), "wer_min": rs.wer.min(), "wer_max": rs.wer.max(),
+                         "speakers": " ".join(rs.spk)})
+    BI = pd.DataFrame(band_info)
+    c.rep.add_table(f"WER bands (reference group = {ref}, lowest mean speaker WER)", BI.round(4),
+                    note="Each other group is split at its median speaker WER. If the low-WER band looks like the "
+                         "reference group and the high-WER band does not, the group gap is mostly an accuracy effect.")
+    y, spk, bands = E.y.to_numpy(), E.spk.to_numpy(), E.band.to_numpy()
+    rows = []
+    for b in [ref] + [x for g in others for x in (f"{g}:low-WER", f"{g}:high-WER")]:
+        m = bands == b
+        if y[m].sum() < 5:
+            continue
+        yy, sp = y[m], spk[m]
+        for fs in ["B-out", "probe", "probe+B-out"]:
+            ss = E[f"s_{fs}"].to_numpy()[m]
+            pt, lo, hi = ci(lambda ix: auroc(yy[ix], ss[ix]), sp, c.nb, c.seed)
+            rows.append({"band": b, "score": fs, "auroc": pt, "ci_lo": lo, "ci_hi": hi, "n_errors": int(yy.sum()),
+                         "n_speakers": int(len(np.unique(sp)))})
+        sa, sb = E["s_probe+B-out"].to_numpy()[m], E["s_B-out"].to_numpy()[m]
+        pt, lo, hi = ci(lambda ix: auroc(yy[ix], sa[ix]) - auroc(yy[ix], sb[ix]), sp, c.nb, c.seed)
+        rows.append({"band": b, "score": "probe+B-out minus B-out", "auroc": pt, "ci_lo": lo, "ci_hi": hi,
+                     "n_errors": int(yy.sum()), "n_speakers": int(len(np.unique(sp)))})
+    T = pd.DataFrame(rows)
+    write_table(T, c.rep.dir / "wer_bands_auroc")
+    c.rep.add_table("Error detection by WER band (pooled probe from Stage 7 scores)", T.round(4))
+    # speaker level: does AUROC fall with WER inside a group (no group confound)?
+    spk_rows = []
+    for s_, d in E.groupby("spk"):
+        if d.y.sum() >= 5:
+            spk_rows.append({"spk": s_, "group": str(d.group.iloc[0]), "wer": float(d.wer.iloc[0]),
+                             "auroc_probe+B-out": auroc(d.y.to_numpy(), d["s_probe+B-out"].to_numpy()),
+                             "auroc_B-out": auroc(d.y.to_numpy(), d["s_B-out"].to_numpy())})
+    SP = pd.DataFrame(spk_rows)
+    corr = []
+    for g in others + ["all"]:
+        d = SP if g == "all" else SP[SP.group == g]
+        if len(d) >= 5:
+            for col in ["auroc_probe+B-out", "auroc_B-out"]:
+                corr.append({"speakers": g, "y": col, "stat": "spearman rho with speaker WER",
+                             "value": spearmanr(d.wer, d[col]).statistic, "p": np.nan, "n_speakers": len(d)})
+    if len(SP) >= 5 and SP.group.nunique() == 2:
+        import statsmodels.formula.api as smf
+        d = SP.assign(is_ref=(SP.group == ref).astype(int), auc=SP["auroc_probe+B-out"])
+        r = smf.ols("auc ~ wer + is_ref", d).fit()
+        for term in ["wer", "is_ref"]:
+            corr.append({"speakers": "all", "y": "auroc_probe+B-out", "stat": f"OLS coef[{term}] (auroc ~ wer + is_ref)",
+                         "value": float(r.params[term]), "p": float(r.pvalues[term]), "n_speakers": len(d)})
+    C = pd.DataFrame(corr)
+    write_table(C, c.rep.dir / "wer_speaker_trend")
+    c.rep.add_table("Speaker-level trend of detection quality with WER", C.round(4),
+                    note="The rows for a single group test the accuracy explanation without any group difference. "
+                         "The OLS row asks whether being in the reference group still matters once WER is in the "
+                         "model; with few reference speakers it is descriptive only.")
+    # utterance-WER strata: compare groups at the same utterance error rate, standardized to the reference mix
+    edges = [0.0, 0.1, 0.2, 0.35, np.inf]
+    E["ubin"] = pd.cut(E.utt_wer.fillna(0), edges, right=False, labels=["<0.10", "0.10-0.20", "0.20-0.35", ">=0.35"])
+    rows = []
+    for (b, g), d in E.groupby(["ubin", "group"], observed=True):
+        if d.y.sum() >= 5 and (d.y == 0).sum() >= 5:
+            for fs in ["B-out", "probe+B-out"]:
+                rows.append({"utt_wer_bin": str(b), "group": str(g), "score": fs,
+                             "auroc": auroc(d.y.to_numpy(), d[f"s_{fs}"].to_numpy()), "n_errors": int(d.y.sum()),
+                             "n_words": len(d)})
+    U = pd.DataFrame(rows)
+    write_table(U, c.rep.dir / "wer_utterance_strata")
+    c.rep.add_table("AUROC within utterance-WER strata", U.round(4),
+                    note="Words are grouped by the error rate of their own utterance, so both groups are compared at "
+                         "the same local accuracy.")
+    std_rows = []
+    ub = E.ubin.astype(str).to_numpy()
+    for g in others:
+        mref, mg = (E.group.astype(str) == ref).to_numpy(), (E.group.astype(str) == g).to_numpy()
+        m = mref | mg
+        yy, sp, bb, gg = y[m], spk[m], ub[m], np.where(mref[m], "ref", "g")
+        for fs in ["B-out", "probe+B-out"]:
+            ss = E[f"s_{fs}"].to_numpy()[m]
+
+            def std_diff(ix, yy=yy, ss=ss, bb=bb, gg=gg):
+                y_, s_, b_, g_ = yy[ix], ss[ix], bb[ix], gg[ix]
+                num_r = num_g = den = 0.0
+                for k in np.unique(b_):
+                    r_, o_ = (b_ == k) & (g_ == "ref"), (b_ == k) & (g_ == "g")
+                    if min(y_[r_].sum(), (y_[r_] == 0).sum(), y_[o_].sum(), (y_[o_] == 0).sum()) < 5:
+                        continue
+                    w = float(y_[r_].sum())   # weight = reference group's errors in this stratum
+                    num_r += w * auroc(y_[r_], s_[r_])
+                    num_g += w * auroc(y_[o_], s_[o_])
+                    den += w
+                return (num_r - num_g) / den if den else float("nan")
+            pt, lo, hi = ci_strat(std_diff, sp, gg, c.nb, c.seed)
+            std_rows.append({"reference": ref, "group": g, "score": fs,
+                             "auroc_gap_ref_minus_group_at_same_utt_wer": pt, "ci_lo": lo, "ci_hi": hi})
+        raw = auroc(y[mref], E["s_probe+B-out"].to_numpy()[mref]) - auroc(y[mg], E["s_probe+B-out"].to_numpy()[mg])
+        std_rows.append({"reference": ref, "group": g, "score": "probe+B-out (unmatched, for comparison)",
+                         "auroc_gap_ref_minus_group_at_same_utt_wer": raw, "ci_lo": np.nan, "ci_hi": np.nan})
+    STD = pd.DataFrame(std_rows)
+    write_table(STD, c.rep.dir / "wer_standardized_gap")
+    c.rep.add_table("Group gap in AUROC after matching on utterance WER", STD.round(4),
+                    note="Per-stratum AUROC differences, averaged with the reference group's error counts as weights. "
+                         "If the matched gap is much smaller than the unmatched gap, accuracy explains most of it.")
+    c.summary["wer_matched_gap"] = {f"{r.group}:{r.score}": r.auroc_gap_ref_minus_group_at_same_utt_wer
+                                    for r in STD.itertuples()}
+    _wer_transfer(c, ref, others)
+
+
+def _wer_transfer(c: Ctx, ref: str, others: list[str]):
+    """Stage 4's noise/rotation split, repeated for low-WER and high-WER speakers of each other group.
+    Probes use the 'probe' feature set; training sets are size-matched to the reference group (as D1)."""
+    dfm, H = attach_hidden(c.cfg, c.df, c.layer, c.state)
+    dev, Hd, conf, Hc = c.split(dfm, H)
+    Ev, He = (conf, Hc) if c.mode == "confirmation" else (dev, Hd)
+    _, sw = _wer_tables(c)
+    Ev = Ev.merge(sw, on="spk", how="left")
+    l2 = (getattr(c, "l2", None) or {}).get("probe", 1e-2)
+    fs = "probe"
+    gd, ge = dev.group.astype(str).to_numpy(), Ev.group.astype(str).to_numpy()
+    rd = gd == ref
+    n_pos, n_neg = int(dev.y[rd].sum()), int((dev.y[rd] == 0).sum())
+    k = int(c.ex["n_folds"])
+
+    def own_scores(g):
+        """Scores on Ev rows of group g from a probe trained on group g (size-matched)."""
+        md, me = np.flatnonzero(gd == g), np.flatnonzero(ge == g)
+        out = np.full(len(Ev), np.nan)
+        if c.mode == "confirmation":
+            tr = md if g == ref else md[_subsample(dev.y.to_numpy()[md], n_pos, n_neg, c.seed)]
+            _, s = c.trainer.fit_score(dev.iloc[tr], Ev.iloc[me], fs, Hd[tr], He[me], l2=l2, what=f"own {g}")
+            out[me] = s
+            return out
+        spk = dev.spk.to_numpy()[md]
+        kk = min(k, len(np.unique(spk)))
+        folds = speaker_folds(spk, kk, c.seed)
+        for f in range(kk):
+            tr, te = md[folds != f], md[folds == f]
+            if g != ref:
+                tr = tr[_subsample(dev.y.to_numpy()[tr], n_pos, n_neg, c.seed + f)]
+            _, s = c.trainer.fit_score(dev.iloc[tr], dev.iloc[te], fs, Hd[tr], Hd[te], l2=l2, what=f"own {g} f{f}")
+            out[te] = s   # dev_cv: Ev is dev, so row positions match
+        return out
+
+    ref_tr = np.flatnonzero(rd)
+    S_own = {g: own_scores(g) for g in [ref] + others}
+    S_nat = np.full(len(Ev), np.nan)
+    for g in others:
+        me = np.flatnonzero(ge == g)
+        _, s = c.trainer.fit_score(dev.iloc[ref_tr], Ev.iloc[me], fs, Hd[ref_tr], He[me], l2=l2,
+                                   what=f"{ref}->{g}")
+        S_nat[me] = s
+    y, spk = Ev.y.to_numpy(), Ev.spk.to_numpy()
+    rows = []
+    mref = ge == ref
+    for g in others:
+        sp_g = Ev[ge == g].drop_duplicates("spk")
+        cut = float(sp_g.wer.median())
+        for band, sel in (("all", np.ones(len(Ev), bool)), ("low-WER", (Ev.wer <= cut).to_numpy()),
+                          ("high-WER", (Ev.wer > cut).to_numpy())):
+            mg = (ge == g) & sel
+            if y[mg].sum() < 5:
+                continue
+            m = mref | mg
+            yy, sp, isref = y[m], spk[m], mref[m]
+            s_self = S_own[ref][m]
+            s_own = S_own[g][m]
+            s_nat = S_nat[m]
+
+            def comp(ix, which, yy=yy, isref=isref, s_self=s_self, s_own=s_own, s_nat=s_nat):
+                y_, r_ = yy[ix], isref[ix]
+                t_ref = auroc(y_[r_], s_self[ix][r_])
+                t_own = auroc(y_[~r_], s_own[ix][~r_])
+                t_nat = auroc(y_[~r_], s_nat[ix][~r_])
+                return {"T_ref_self": t_ref, "T_group_own": t_own, f"T_{ref}_to_group": t_nat,
+                        "noise_N": t_ref - t_own, "rotation_R": t_own - t_nat}[which]
+            for which in ["T_ref_self", "T_group_own", f"T_{ref}_to_group", "noise_N", "rotation_R"]:
+                pt, lo, hi = ci_strat(lambda ix, w=which: comp(ix, w), sp, isref, c.nb, c.seed)
+                rows.append({"reference": ref, "group": g, "band": band,
+                             "wer_range": f"{sp_g.wer.min():.3f}-{sp_g.wer.max():.3f}" if band == "all" else
+                             (f"<= {cut:.3f}" if band == "low-WER" else f"> {cut:.3f}"),
+                             "metric": which, "value": pt, "ci_lo": lo, "ci_hi": hi,
+                             "n_errors_group": int(y[mg].sum()), "n_speakers_group": int(len(np.unique(spk[mg])))})
+    T = pd.DataFrame(rows)
+    write_table(T, c.rep.dir / "wer_transfer")
+    c.rep.add_table(f"Noise and rotation by WER band (feature set `probe`, layer {c.layer} {c.state})", T.round(4),
+                    note="noise_N = reference group's own AUROC minus the group's own AUROC (errors harder to detect). "
+                         "rotation_R = the group's own probe minus the reference-trained probe on the same words "
+                         "(the signal points elsewhere). Training sets are size-matched to the reference group. If N "
+                         "shrinks toward zero in the low-WER band, the noise part is an accuracy effect. "
+                         + ("In dev_cv mode the reference group's own AUROC comes from cross-validation over its few "
+                            "development speakers, so it is trained on fewer speakers than the other probes."
+                            if c.mode != "confirmation" else ""))
+    c.summary["wer_transfer"] = {f"{r.group}:{r.band}:{r.metric}": r.value for r in T.itertuples()
+                                 if r.metric in ("noise_N", "rotation_R")}
+
+
 FUNCS = {"scores": an_scores, "error_types": an_error_types, "confident_errors": an_confident_errors,
          "conditional": an_conditional, "budgets": an_budgets, "calibration": an_calibration,
          "speakers": an_speakers, "layer_profile": an_layer_profile, "logit_lens": an_logit_lens, "mlp": an_mlp,
-         "deletions": an_deletions}
+         "deletions": an_deletions, "lexical": an_lexical, "wer_matched": an_wer_matched}
 
 
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--config", required=True)
     ap.add_argument("--shard", default="all")
-    ap.add_argument("--analyses", nargs="*", default=ALL, choices=ALL)
+    ap.add_argument("--analyses", nargs="*", default=None, choices=ALL + CONTROLS)
+    ap.add_argument("--report-stage", default="7", help="7 (exploratory) or 7b (word-identity and WER controls)")
     args = ap.parse_args()
+    if args.analyses is None:
+        args.analyses = CONTROLS if args.report_stage == "7b" else ALL
     cfg = load_config(args.config)
     seed_everything(cfg.seed)
-    rep = Report("7", cfg, title=f"Exploratory analyses (eval = {cfg.explore['eval']})")
+    title = ("Controls: word identity and WER matching" if args.report_stage == "7b" else "Exploratory analyses")
+    rep = Report(args.report_stage, cfg, title=f"{title} (eval = {cfg.explore['eval']})")
     rep.add("Status", "**Exploratory.** None of these numbers is a primary outcome. "
             + ("Computed with speaker-grouped cross-validation on development speakers only; confirmation speakers "
                "were not used." if cfg.explore["eval"] == "dev_cv" else

@@ -8,4 +8,4 @@ batch_size: 1                   # group-norm feature encoder: run unpadded, one 
 num_workers: 8
 utts_per_shard: 4000
 ablation: {enabled: false}
-budget: {stage12_gpu_hours: 2}
+budget: {stage12_gpu_hours: null, benchmark_utts: 500}   # no time limit (user decision 2026-12-05); the benchmark still reports projected hours

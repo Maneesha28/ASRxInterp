@@ -31,7 +31,7 @@ else
   export AES_PY_MODULE=${AES_PY_MODULE:-python/3.11}
 fi
 export PIP_NO_CACHE_DIR=1                                   # no pip download cache filling $HOME
-export AES_TORCH_VERSION=${AES_TORCH_VERSION:-2.15.0}
+export AES_TORCH_VERSION=${AES_TORCH_VERSION:-2.11.0}
 export AES_TORCH_INDEX=${AES_TORCH_INDEX:-https://download.pytorch.org/whl/cu128}
 
 # --- Determinism / runtime

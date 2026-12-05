@@ -24,6 +24,14 @@ FEATURE_SETS = {
     "control": (True, [], False),
 }
 
+# Extra feature sets for Stage 7b only (kept out of FEATURE_SETS, which Stage 3 loops over).
+# "B-lexout" = output confidence + lexical features + hashed word identity: the baseline that
+# controls for "some words are often wrong".
+EXTRA_FEATURE_SETS = {
+    "B-lexout": (False, B_OUT + B_LEX, True),
+    "probe+B-lexout": (True, B_OUT + B_LEX, True),
+}
+
 
 def assert_no_group_columns(cols: list[str]) -> None:
     bad = FORBIDDEN & set(cols)
@@ -32,7 +40,8 @@ def assert_no_group_columns(cols: list[str]) -> None:
 
 def build_features(df: pd.DataFrame, feature_set: str, H: np.ndarray | None,
                    n_hash: int = 65536) -> tuple[np.ndarray | None, np.ndarray | None, list[str]]:
-    use_h, cols, use_hash = FEATURE_SETS[feature_set]
+    use_h, cols, use_hash = FEATURE_SETS[feature_set] if feature_set in FEATURE_SETS \
+        else EXTRA_FEATURE_SETS[feature_set]
     assert_no_group_columns(cols)
     parts, names = [], []
     if use_h:

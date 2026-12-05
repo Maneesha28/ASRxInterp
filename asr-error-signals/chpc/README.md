@@ -68,7 +68,7 @@ To run only the gated pilot first (Whisper small, about two to three hours), use
 command, and the finished steps will be skipped.
 
 **5. Share the results.** The last step of the runner calls `chpc/4_collect_results.sh`, which
-writes `~/aes_results/aes_results_<time>.tar.gz`. You can also run it yourself at any time.
+writes `/scratch/general/vast/$USER/aes/results/aes_results_<time>.tar.gz`. You can also run it yourself at any time.
 Send me that file. It contains the reports, tables, figures, logs and an environment record.
 It does not contain audio, hidden states, per-word tables or corpus transcripts.
 
@@ -139,6 +139,22 @@ are:
   that speaker. If probe quality simply falls as error rate rises, a group gap may be an
   accuracy effect rather than a group effect.
 
+**Stage 7b adds two controls** that answer the two cautions from the Whisper-small pilot. It
+reuses Stage 7's saved word scores, so it is quick.
+
+- *Word identity.* Some words are simply misrecognized more often than others. A probe can
+  learn that without knowing anything about the specific mistake. Stage 7b therefore adds a
+  baseline that knows the word's identity, and a probe on the embedding layer, which holds
+  little more than the word itself. It also measures how well each score separates right from
+  wrong readings of the same word. Finally, it tests the probe on words whose type never
+  appeared in training. If the probe still adds to output confidence in all of these, the
+  hidden state knows about errors beyond which word it is.
+- *Accuracy versus group.* Non-native speakers with low error rates looked like native
+  speakers in the pilot. Stage 7b splits each non-native group at its median speaker WER. It
+  compares the bands, compares groups at the same utterance error rate, and repeats Stage 4's
+  noise and rotation split for the low-WER and high-WER halves. If the gap shrinks for the
+  low-WER half, the group gap is mostly an accuracy effect.
+
 Stage 7 also reports results by first language and by gender. These are descriptive only,
 because L2-ARCTIC has four speakers per first language.
 
@@ -159,7 +175,7 @@ You set these as environment variables in front of the command. For example:
 - `SKIP_A1=1` skips the large-v3 sanity check.
 - `FULL_PATCH_MODELS` lists the models that get the larger patching run. The default is
   `small`. Use `""` to skip it, or `"small medium"` to add medium.
-- `CONFIRM_EXPLORE=1` runs Stage 7 once more, trained on development speakers and scored on
+- `CONFIRM_EXPLORE=1` runs Stages 7 and 7b once more, trained on development speakers and scored on
   confirmation speakers. Do this only after you have decided which exploratory results
   matter, because confirmation speakers should be used once.
 
@@ -169,7 +185,7 @@ To rerun single stages of one config, use `run_stage.sh`. For example,
 ## Time and disk
 
 All estimates assume one 140 GB GPU and are rough. Each decode step first times 500
-utterances and stops that model if the projected time is above its budget line in the config.
+utterances and reports the projected time. No time limit is set, so no run is stopped for time.
 
 - Whisper small: about 1 hour for decoding and about 1 to 2 hours for Stages 3 to 7.
 - Whisper medium: about 1.5 hours for decoding and about 2 hours for the rest.
@@ -179,8 +195,9 @@ utterances and stops that model if the projected time is above its budget line i
 - The larger patching run for Whisper small: under an hour.
 
 Hidden states for all layers take about 12 GB (small), 31 GB (medium), 51 GB (large-v3) and
-15 GB (wav2vec2). Scratch files that nobody opens for 60 days are purged, so keep the results
-bundle in your home folder (the default).
+15 GB (wav2vec2). All results, including the bundle, are written to scratch,
+not to your home folder. Scratch files that nobody opens for 60 days are purged, so download
+each bundle to your laptop soon after it is made.
 
 ## What to expect from tests and gates
 

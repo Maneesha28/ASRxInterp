@@ -7,7 +7,8 @@
 #   RERUN=1 bash chpc/run_stage.sh configs/pilot_whisper_small.yaml 7
 #   bash chpc/run_stage.sh configs/pilot_whisper_small.yaml 0        # Stage 0 (manifests) only
 #
-# Stages: 0 1 3 4 5 6 7 summary   (1 = prepare + benchmark + decode + finalize; 2 runs inside 1)
+# Stages: 0 1 3 4 5 6 7 7b summary   (1 = prepare + benchmark + decode + finalize; 2 runs inside 1;
+#         7b = word-identity and WER-matched controls, reusing Stage 7's cached scores)
 set -uo pipefail
 source "$(dirname "$0")/settings.sh"
 source "$(dirname "$0")/lib.sh"
