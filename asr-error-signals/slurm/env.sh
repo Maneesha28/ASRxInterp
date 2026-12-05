@@ -24,6 +24,8 @@ export XDG_CACHE_HOME=$AES_SCRATCH/cache                     # generic ~/.cache 
 export TORCH_HOME=$AES_SCRATCH/cache/torch
 export MPLCONFIGDIR=$AES_SCRATCH/cache/matplotlib
 export PIP_CACHE_DIR=$AES_SCRATCH/cache/pip
+export TRITON_CACHE_DIR=$AES_SCRATCH/cache/triton                # GPU kernel caches (were ~/.triton, ~/.nv)
+export CUDA_CACHE_PATH=$AES_SCRATCH/cache/nv
 export AES_ENV=${AES_ENV:-$HOME/software/aes-venv}         # python environment (not on scratch: purge)
 
 # --- Python / torch
