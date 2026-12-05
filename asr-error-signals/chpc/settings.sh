@@ -13,7 +13,7 @@ export AES_GPU=${AES_GPU:-h200:1}                      # gres string of the 140 
 export AES_CPUS=${AES_CPUS:-16}                        # CPU cores (audio loading and resampling use them)
 export AES_MEM=${AES_MEM:-128G}                        # host RAM
 export AES_HOURS=${AES_HOURS:-24}                      # interactive session length (partition limits apply)
-export AES_PY_MODULE=${AES_PY_MODULE:-python/3.11}     # Python >= 3.10 module for the venv: `module spider python`
+export AES_PY_MODULE=${AES_PY_MODULE:-python/3.12.12}     # Python >= 3.10 module for the venv: `module spider python`
 export AES_ENV=${AES_ENV:-$HOME/software/aes-venv}     # the venv (~6 GB, mostly PyTorch + CUDA libraries)
 
 # ---------------------------------------------------------------- 2. paths
