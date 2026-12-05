@@ -1,0 +1,25 @@
+# Pilot-scale comparison (not a gate run): Whisper large-v3 on L2-ARCTIC + CMU ARCTIC, Stages 1-7.
+# All layers stored: ~51 GB of hidden states. Expect few native errors (the plan's low-power risk).
+run_name: pilot_whisper_large_v3
+model: openai/whisper-large-v3
+batch_size: 32
+num_workers: 8
+utts_per_shard: 4000
+budget: {stage12_gpu_hours: 3, benchmark_utts: 500}     # 15 h line x (31.6k / 270k utts), plus margin
+corpora: [l2arctic, cmu_arctic]
+group_scheme: native
+seed: 13
+dtype: float16
+decode: {num_beams: 1, do_sample: false, language: en, task: transcribe, max_new_tokens: 128}
+acts: {variants: [pre, post], fixed_depths: [0.25, 0.375, 0.5, 0.625, 0.75, 0.875, 1.0], sweep_fraction: 0.10,
+       all_layers: true}
+ablation: {enabled: true, n_avg_utts: 1000}
+a1: {enforce: false}
+patching:
+  subset: g2
+  g2_dev_pairs: 200
+  min_gap: 1.0
+  dtype: float16
+  pairs_per_shard: 500
+explore:
+  extra_schemes: [l1, gender]

@@ -9,7 +9,10 @@ batch_size: 32
 num_workers: 6
 utts_per_shard: 4000            # ~36k words per shard (< 50,000 cap)
 decode: {num_beams: 1, do_sample: false, language: en, task: transcribe, max_new_tokens: 128}
-acts: {variants: [pre, post], fixed_depths: [0.25, 0.375, 0.5, 0.625, 0.75, 0.875, 1.0], sweep_fraction: 0.10}
+# all_layers: store every decoder layer for every word (~12 GB here). Stage 3 can then never pick a
+# layer that was not stored, and Stage 7 can profile all layers. Stage 4 still uses the seven depths.
+acts: {variants: [pre, post], fixed_depths: [0.25, 0.375, 0.5, 0.625, 0.75, 0.875, 1.0], sweep_fraction: 0.10,
+       all_layers: true}
 ablation: {enabled: true, n_avg_utts: 1000}
 a1: {enforce: false}            # A1 thresholds are for large-v3; see a1_whisper_large_v3.yaml
 budget: {stage12_gpu_hours: 2.5, benchmark_utts: 500}   # "Stages 1 and 2, Whisper small" line
@@ -19,3 +22,5 @@ patching:
   min_gap: 1.0
   dtype: float16
   pairs_per_shard: 500
+explore:                        # Stage 7 (exploratory; development CV only by default)
+  extra_schemes: [l1, gender]   # first language and gender, reported descriptively

@@ -1,0 +1,17 @@
+# Pilot-scale comparison: wav2vec2 (CTC) on L2-ARCTIC + CMU ARCTIC. Stages 1-4 and 7 (no patching,
+# no ablations, no logit lens: those are Whisper-only).
+run_name: pilot_wav2vec2_large
+model: facebook/wav2vec2-large-960h
+corpora: [l2arctic, cmu_arctic]
+group_scheme: native
+seed: 13
+dtype: float16
+batch_size: 1                   # group-norm feature encoder: run unpadded, one utterance at a time
+num_workers: 8
+utts_per_shard: 4000
+acts: {fixed_depths: [0.25, 0.375, 0.5, 0.625, 0.75, 0.875, 1.0], sweep_fraction: 0.10, all_layers: true}
+ablation: {enabled: false}
+a1: {enforce: false}
+budget: {stage12_gpu_hours: 0.5, benchmark_utts: 500}
+explore:
+  extra_schemes: [l1, gender]

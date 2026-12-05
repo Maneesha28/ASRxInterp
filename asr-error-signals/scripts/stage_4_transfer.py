@@ -14,7 +14,7 @@ import pandas as pd  # noqa: E402
 from scipy.stats import spearmanr  # noqa: E402
 
 from aes.acts.store import load_enc_mid  # noqa: E402
-from aes.config import load_config  # noqa: E402
+from aes.config import depth_layers, load_config  # noqa: E402
 from aes.data.manifest import PARALLEL  # noqa: E402
 from aes.io import hash_unit, read_json, write_json, write_table  # noqa: E402
 from aes.probes.data import attach_hidden, load_analysis, stored_layers  # noqa: E402
@@ -122,7 +122,10 @@ def main() -> int:
     rep.add("Setup", f"Groups: {groups}. Primary score from Stage 3 gate G1: **{primary}**. Chosen layer "
             f"{sel['layer']} ({sel['state']}).")
     state = sel["state"]
-    layers = sorted(set(stored_layers(cfg, "fixed").get(state, [])) | {sel["layer"]})
+    stored = stored_layers(cfg, "fixed").get(state, [])
+    # the plan's seven depths (+ chosen layer), even when acts.all_layers stored every layer
+    plan_layers = set(depth_layers(cfg, max(stored))) if stored else set()
+    layers = sorted((set(stored) & plan_layers) | {sel["layer"]})
     all_rows, geo_rows, shift_rows_, T_store = [], [], [], {}
     low = {}
     for g in groups:

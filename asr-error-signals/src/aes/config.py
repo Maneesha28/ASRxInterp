@@ -41,6 +41,7 @@ DEFAULTS: dict[str, Any] = {
         "variants": ["pre", "post"],
         "fixed_depths": [0.25, 0.375, 0.5, 0.625, 0.75, 0.875, 1.0],
         "extra_layers": [],
+        "all_layers": False,  # store every decoder layer for every word (pilot-size corpora only)
         "sweep_fraction": 0.10,
         "sweep_cap_words": 150000,
         "max_words_per_shard": 50000,
@@ -85,6 +86,17 @@ DEFAULTS: dict[str, Any] = {
         "dro_inner_iters": 5,
         "flag_budget": 0.10,
         "external_corpora": [],
+    },
+    "explore": {
+        "n_boot": 200,
+        "n_folds": 5,
+        "extra_schemes": [],          # extra group schemes reported descriptively, e.g. [l1, gender]
+        "eval": "dev_cv",             # dev_cv (speaker-grouped CV on development) or confirmation
+        "conf_thresholds": [0.5, 0.9],
+        "budgets": [0.02, 0.05, 0.10, 0.15, 0.20, 0.30],
+        "lens_max_words": 200000,
+        "mlp_hidden": 256,
+        "mlp_epochs": 30,
     },
     "paths": {},
 }
@@ -160,8 +172,18 @@ class Config(dict):
 
 
 def load_config(path: str | os.PathLike) -> Config:
+    """Load a run config. The environment variable AES_OVERRIDES may hold a YAML/JSON mapping
+    that is merged on top (e.g. AES_OVERRIDES='{batch_size: 96, num_workers: 12}'); it is
+    recorded in every report's config dump."""
     with open(path) as f:
         user = yaml.safe_load(f) or {}
+    ov = os.environ.get("AES_OVERRIDES", "").strip()
+    if ov:
+        extra = yaml.safe_load(ov) or {}
+        if not isinstance(extra, dict):
+            raise ValueError(f"AES_OVERRIDES must be a mapping, got {ov!r}")
+        user = _deep_update(user, extra)
+        user["overrides_applied"] = extra
     cfg = Config(_deep_update(DEFAULTS, user))
     if not cfg.get("run_name"):
         cfg["run_name"] = Path(path).stem
@@ -193,7 +215,15 @@ def depth_to_layer(frac: float, n_layers: int) -> int:
     return int(math.floor(frac * n_layers + 0.5))
 
 
-def fixed_layers(cfg: Config, n_layers: int) -> list[int]:
+def depth_layers(cfg: Config, n_layers: int) -> list[int]:
+    """The plan's seven fixed depths (plus extra_layers), regardless of all_layers."""
     layers = {depth_to_layer(f, n_layers) for f in cfg["acts"]["fixed_depths"]}
     layers |= {int(x) for x in cfg["acts"].get("extra_layers", [])}
     return sorted(layers)
+
+
+def fixed_layers(cfg: Config, n_layers: int) -> list[int]:
+    """Layers stored for every word: the fixed depths, or all of them with acts.all_layers."""
+    if cfg["acts"].get("all_layers"):
+        return list(range(n_layers + 1))
+    return depth_layers(cfg, n_layers)

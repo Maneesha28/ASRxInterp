@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# Step 0: get an interactive GPU node. Run this on a LOGIN node, inside tmux, so that a dropped
+# SSH connection does not kill the session:
+#
+#   tmux new -s aes                      # (later: tmux attach -t aes)
+#   bash chpc/0_request_gpu_node.sh      # you land in a shell on the GPU node
+#   bash chpc/3_run_pilot.sh             # then run the experiments there
+#
+# Values come from chpc/settings.sh (account, partition, GPU, CPUs, memory, hours).
+set -euo pipefail
+source "$(dirname "$0")/settings.sh"
+if [[ "$AES_ACCOUNT" == YOUR-* || "$AES_PARTITION" == YOUR-* ]]; then
+  echo "Edit AES_ACCOUNT and AES_PARTITION in chpc/settings.sh first (see 'mychpc batch')." >&2
+  exit 1
+fi
+cmd=(salloc -A "$AES_ACCOUNT" -p "$AES_PARTITION" --gres=gpu:"$AES_GPU" -N 1 -n 1
+     -c "$AES_CPUS" --mem="$AES_MEM" -t "$AES_HOURS:00:00" -J aes-interactive)
+echo "+ ${cmd[*]}"
+exec "${cmd[@]}"

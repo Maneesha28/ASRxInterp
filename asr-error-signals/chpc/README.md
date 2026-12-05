@@ -1,0 +1,198 @@
+# Running the pilot on a CHPC interactive GPU node
+
+These scripts run the whole pilot from one shell on an interactive GPU node. You do not need
+to submit batch jobs. Every step writes a report, and the last step packs all results into
+one archive that you can share for interpretation.
+
+## Before you start
+
+You need three things. The first is the two pilot corpora: L2-ARCTIC v5.0 (non-native
+speakers) and CMU ARCTIC (four US speakers). The second is about 200 GB of scratch space.
+The third is a GPU allocation; the scripts assume one large GPU (about 140 GB) and one GPU is
+enough.
+
+Open `chpc/settings.sh` and fill in the first block: your account, your partition, and the
+gres name of the GPU. You can find these with `mychpc batch` and
+`sinfo -p <partition> -o "%20N %40G"`. Everything else has working defaults.
+
+## Step by step
+
+**1. Start a tmux session on a login node, then get a GPU node.** The tmux session keeps your
+work alive if your SSH connection drops. You can reattach later with `tmux attach -t aes`.
+
+```bash
+cd ~/ASRxInterp/asr-error-signals
+tmux new -s aes
+bash chpc/0_request_gpu_node.sh        # waits for the node, then gives you a shell on it
+```
+
+**2. Set up the Python environment once.** This creates the environment, installs the pinned
+packages, downloads the four models, and runs the unit tests. It takes 10 to 20 minutes.
+
+```bash
+bash chpc/1_setup_env.sh
+```
+
+**3. Put the corpora in place and check them.** Copy the corpora unchanged into the scratch
+folder shown by the script (by default `/scratch/general/vast/$USER/aes/data/raw`):
+
+```
+data/raw/l2arctic/ABA/{wav,transcript,annotation}/...       one folder per speaker (24)
+data/raw/cmu_arctic/cmu_us_bdl_arctic/{wav,etc/txt.done.data} and the same for slt, clb, rms
+```
+
+CMU ARCTIC can also come from the Hugging Face copy `MikhailT/cmu-arctic`. That copy stores the
+original WAV files inside parquet files. This command downloads the four speakers and writes
+the layout above (about 450 MB):
+`source chpc/settings.sh && aes_activate && python scripts/convert_hf_cmu_arctic.py --out $AES_RAW/cmu_arctic`.
+
+L2-ARCTIC v5.0 arrives as one zip that contains one zip per speaker. Unzip those inner zips
+too. Then run the check, which reads only and reports what is missing:
+
+```bash
+bash chpc/2_check_data.sh
+```
+
+**4. Run the experiments.**
+
+```bash
+bash chpc/3_run_pilot.sh
+```
+
+This runs everything described in the next section, in order. It prints progress to the
+screen and also writes it to a log file. If the session ends early, run the same command
+again. Finished steps are skipped, and decoding resumes from the last finished shard.
+
+To run only the gated pilot first (Whisper small, about two to three hours), use
+`MODELS="small" bash chpc/3_run_pilot.sh`. You can run the other models later with the full
+command, and the finished steps will be skipped.
+
+**5. Share the results.** The last step of the runner calls `chpc/4_collect_results.sh`, which
+writes `~/aes_results/aes_results_<time>.tar.gz`. You can also run it yourself at any time.
+Send me that file. It contains the reports, tables, figures, logs and an environment record.
+It does not contain audio, hidden states, per-word tables or corpus transcripts.
+
+## What runs, and what each part tells you
+
+**Stage 0 builds the data tables.** It writes one manifest per corpus and assigns every speaker
+to either the development split or the confirmation split. Development speakers are used to
+choose settings and train probes. Confirmation speakers are held back for the final numbers.
+Read `reports/stage_0/pilot_whisper_small/counts.csv` once to confirm the speaker counts.
+
+**A1 checks that the recognizer behaves as published.** Whisper large-v3 transcribes the
+pilot data, and the script compares its error rates with McGuire (2025). That paper reports
+about 5% word error rate for non-native speakers and under 1% for US speakers. If the rates
+are far off, the problem is usually in the text normalization, not in the model.
+
+**Stages 1 to 6 are the planned pipeline.** They run for four models on the same data:
+Whisper small (the plan's pilot model), Whisper medium, Whisper large-v3 (the plan's main
+model), and wav2vec2 (a different architecture). Running all four answers a question the plan
+cannot answer on the pilot alone: whether the findings depend on model size or architecture.
+
+- Stage 1 transcribes every utterance, aligns it with the reference, and labels each word as
+  correct or wrong. Stage 2 runs in the same pass and saves the decoder's internal state at
+  every layer for every word.
+- Stage 3 asks research question 1. A linear classifier (a "probe") reads one hidden state and
+  predicts whether the word is wrong. The key number is how much the probe adds on top of the
+  model's own output confidence. Gate G1 asks whether that gain is above zero.
+- Stage 4 asks research question 2. A probe trained on one speaker group is tested on the other.
+  The drop is split into "noise" (the signal is weaker for that group) and "rotation" (the
+  signal points in a different direction for that group).
+- Stage 5 asks research question 3. For two speakers reading the same sentence, it copies parts
+  of the correct run into the wrong run to find which decoder layers carry the difference.
+  Gate G2 checks that this works better than a placebo. The pilot uses 200 pairs. A second,
+  larger run (`pilot_whisper_small_patchfull`) uses up to 3,000 error instances from both
+  splits.
+- Stage 6 asks research question 4. It trains several confidence scores, including one trained
+  to protect the worst-off group, and compares how evenly they catch errors across groups.
+
+**Stage 7 is new and exploratory.** It looks at the same question from other angles. It also
+gives you a fallback if a gate fails. By default it uses only development speakers, with
+speaker-grouped cross-validation, so the confirmation speakers stay untouched. The analyses
+are:
+
+- *Confident errors.* Among words the model was at least 90% sure of, the analysis asks
+  whether the probe can still find the wrong ones. This is the sharpest test of "the model
+  knows more than it shows". It can succeed even when the overall gain in Stage 3 is small.
+- *Same-confidence comparison.* Words are grouped into ten bins of equal output confidence. The
+  analysis then measures how well the probe ranks errors inside each bin. The model's own
+  confidence cannot rank them there, so anything above 0.5 is information the output hides.
+- *Error types.* This repeats the probe evaluation separately for substitutions (a wrong word
+  in place of the right one) and insertions (an extra word).
+- *Deletions.* Deleted words are never produced, so word-level probes cannot see them. This
+  analysis asks whether the state right after a word predicts that the next reference word
+  will be skipped.
+- *Logit lens.* This reads each layer's hidden state as if it were the last layer, to see when
+  the decoder settles on its word. For substitutions, it checks whether the correct reference
+  word was the top prediction at an earlier layer and was then overridden. A higher rate of
+  this "found then lost" pattern for one group would mean the model had the right answer for
+  that group and discarded it.
+- *Layer profile.* This measures probe quality at every layer and for every group, to see
+  whether the error signal appears at the same depth for every group.
+- *Nonlinear probe.* A small neural network is compared with the linear probe. If it is
+  clearly better, part of the signal is not linear, and the linear transfer results in Stage 4
+  understate what the hidden state contains.
+- *Calibration and budgets.* This shows how well each confidence score's stated probability
+  matches the real error rate per group. It also shows what share of each group's errors gets
+  flagged when a fixed share of all words is sent for review.
+- *Speakers.* This compares each speaker's word error rate with how well the probe works for
+  that speaker. If probe quality simply falls as error rate rises, a group gap may be an
+  accuracy effect rather than a group effect.
+
+Stage 7 also reports results by first language and by gender. These are descriptive only,
+because L2-ARCTIC has four speakers per first language.
+
+## Options
+
+You set these as environment variables in front of the command. For example:
+`STRICT=1 MODELS="small medium" bash chpc/3_run_pilot.sh`.
+
+- `MODELS` chooses the pilot runs and their order. The default is
+  `"small medium large_v3 wav2vec2"`.
+- `STRICT=1` stops everything at the first failed test or gate, as the plan's ground rule 6
+  asks. The default is `STRICT=0`. In that mode a failure is recorded, the run is marked "not
+  gate-valid", and the other experiments continue. The ledger and the comparison show every
+  failure either way.
+- `RERUN=1` redoes steps that already finished. Decoding still reuses finished shards. To
+  decode again from scratch, delete that model's folders under `outputs/words` and
+  `outputs/acts`.
+- `SKIP_A1=1` skips the large-v3 sanity check.
+- `FULL_PATCH_MODELS` lists the models that get the larger patching run. The default is
+  `small`. Use `""` to skip it, or `"small medium"` to add medium.
+- `CONFIRM_EXPLORE=1` runs Stage 7 once more, trained on development speakers and scored on
+  confirmation speakers. Do this only after you have decided which exploratory results
+  matter, because confirmation speakers should be used once.
+
+To rerun single stages of one config, use `run_stage.sh`. For example,
+`bash chpc/run_stage.sh configs/pilot_whisper_medium.yaml 3 4 7`.
+
+## Time and disk
+
+All estimates assume one 140 GB GPU and are rough. Each decode step first times 500
+utterances and stops that model if the projected time is above its budget line in the config.
+
+- Whisper small: about 1 hour for decoding and about 1 to 2 hours for Stages 3 to 7.
+- Whisper medium: about 1.5 hours for decoding and about 2 hours for the rest.
+- Whisper large-v3: about 3 hours for decoding and about 3 to 4 hours for the rest. It may
+  hit too few native errors for firm statistics, which the plan expects.
+- wav2vec2: under an hour.
+- The larger patching run for Whisper small: under an hour.
+
+Hidden states for all layers take about 12 GB (small), 31 GB (medium), 51 GB (large-v3) and
+15 GB (wav2vec2). Scratch files that nobody opens for 60 days are purged, so keep the results
+bundle in your home folder (the default).
+
+## What to expect from tests and gates
+
+Some acceptance tests may fail on real data for reasons worth reading rather than fixing:
+
+- The normalizer cross-check in Stage 1 fails if our word error rate and Whisper's own
+  normalizer differ by more than one point. Spelled-out numbers and hyphens are the usual
+  cause. Read the A4 review file before deciding.
+- Control task C2 in Stage 3 can fail because shuffling labels within each word type keeps
+  each word's error rate. A probe that recognizes word identity can then score above 0.5. The
+  report prints a within-type diagnostic next to it to help you judge.
+- With only four native speakers, every native-group interval is wide. Native results in the
+  pilot are descriptive.
+
+Every failure is listed at the top of `reports/comparison/comparison.md`.

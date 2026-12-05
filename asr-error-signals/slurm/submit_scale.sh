@@ -26,6 +26,6 @@ echo "stage 3=$j3 stage 4=$j4"
 j5a=$(sub "${GPU[@]}" -J aes-s5f "$(aok "$j3")" slurm/step.sbatch stage_5_patching.py "$CFG" --step forced)
 j5b=$(sub "${GPU[@]}" -J aes-s5p "$(aok "$j5a")" slurm/step.sbatch stage_5_patching.py "$CFG" --step pairs)
 echo "stage 5 forced=$j5a pairs=$j5b; after pairs finish, submit patch shards with:"
-echo "  N=\$(python -c \"import pandas as p,yaml,math;print(math.ceil(len(p.read_parquet('$AES_OUTPUTS/patching/<model_tag>/<corpus_set>/pairs.parquet'))/500))\")"
+echo "  N=\$(python -c \"import pandas as p,yaml,math;print(math.ceil(len(p.read_parquet('$AES_OUTPUTS/patching/<model_tag>/<corpus_set>/full/pairs.parquet'))/500))\")"
 echo "  sbatch -A $AES_ACCOUNT -p $AES_PARTITION --gres=gpu:$AES_GPU --array=0-\$((N-1)) slurm/step.sbatch stage_5_patching.py $CFG --step patch"
 echo "  then --step heads, --step regimes, --step report, and stage_6_confidence.py (see README)."

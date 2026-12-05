@@ -37,7 +37,9 @@ from aes.stats.mixed import mixed_linear  # noqa: E402
 
 
 def pdir(cfg):
-    d = cfg.paths.patching / cfg.model_tag / cfg.corpus_set
+    """One folder per pair subset, so the pilot's G2 subset (200 dev pairs) and a full run
+    (patching.subset: full) never reuse each other's pairs or finished shards."""
+    d = cfg.paths.patching / cfg.model_tag / cfg.corpus_set / str(cfg.patching.get("subset") or "full")
     d.mkdir(parents=True, exist_ok=True)
     return d
 
