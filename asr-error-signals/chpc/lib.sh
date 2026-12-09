@@ -74,6 +74,19 @@ step() {
 }
 
 run_name_of() { grep -m1 "^run_name:" "$1" | awk '{print $2}'; }
+model_of() { grep -m1 "^model:" "$1" | awk '{print $2}'; }
+
+# Lower AES_WORKERS to fit the CPUs this shell may use (one is kept for the main process).
+# The 5 December run had 2 CPUs but asked for 12 data-loader workers.
+cap_workers() {
+  local n
+  n=$(python -c "import os; print(len(os.sched_getaffinity(0)) if hasattr(os, 'sched_getaffinity') else os.cpu_count())")
+  if [ "$AES_WORKERS" -gt $((n - 1)) ]; then
+    local w=$((n - 1)); [ "$w" -lt 1 ] && w=1
+    echo "CPUs available: $n. Lowering data-loader workers from $AES_WORKERS to $w."
+    export AES_WORKERS=$w
+  fi
+}
 family_of() { if grep -q "^model: .*whisper" "$1"; then echo whisper; else echo ctc; fi; }
 
 # Stages 1-7 (+ summary) for one config. Stage 5 (patching) and Stage 6 (DRO confidence) only

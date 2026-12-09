@@ -25,6 +25,7 @@
 #   STRICT=1                                  stop at the first failed test or gate (ground rule 6).
 #                                             Default 0: keep going, mark the run not gate-valid
 #   RERUN=1                                   redo steps the ledger marks as done
+#   FRESH=1                                   start from zero: rename old outputs and manifests, rebuild
 #   FULL_PATCH_MODELS="small"                 models for the full patching run ("" to skip)
 #   FULL_PATCH_MAX_INSTANCES=3000
 #   CONFIRM_EXPLORE=0
@@ -43,6 +44,28 @@ CONFIRM_EXPLORE=${CONFIRM_EXPLORE:-0}
 aes_activate
 export HF_HUB_OFFLINE=1
 cd "$AES_CODE"
+FRESH=${FRESH:-0}
+
+# ---------------------------------------------------------------- 0. preflight (no GPU time spent)
+# Stops here if a model's weights are missing from the cache, if any audio or annotation file in
+# the manifests is gone from disk, or if the shell has no GPU. See scripts/preflight.py.
+cfg_of_early() { case $1 in small) echo configs/pilot_whisper_small.yaml ;; medium) echo configs/pilot_whisper_medium.yaml ;;
+  large_v3) echo configs/pilot_whisper_large_v3.yaml ;; wav2vec2) echo configs/pilot_wav2vec2_large.yaml ;; esac; }
+need_models=""
+for m in $MODELS; do c=$(cfg_of_early "$m"); [ -n "$c" ] && need_models="$need_models $(model_of "$c")"; done
+[ "$SKIP_A1" != "1" ] && need_models="$need_models $(model_of configs/a1_whisper_large_v3.yaml)"
+python scripts/preflight.py --models $(echo $need_models | tr ' ' '\n' | sort -u) || exit 1
+cap_workers
+
+# FRESH=1: start everything from zero. The old outputs and manifests are renamed, not deleted,
+# so nothing is lost; delete the *_old_<time> folders yourself once the new run looks right.
+STAGE0_ARGS=""
+if [ "$FRESH" = "1" ]; then
+  stamp=$(date +%Y%m%d_%H%M%S)
+  [ -d "$AES_OUTPUTS" ] && mv "$AES_OUTPUTS" "${AES_OUTPUTS}_old_$stamp" && echo "FRESH=1: moved old outputs to ${AES_OUTPUTS}_old_$stamp"
+  [ -d "$AES_MANIFESTS" ] && mv "$AES_MANIFESTS" "${AES_MANIFESTS}_old_$stamp" && echo "FRESH=1: moved old manifests to ${AES_MANIFESTS}_old_$stamp"
+  STAGE0_ARGS="--rebuild"
+fi
 ledger_init
 LOG=$AES_LOGS/pilot_$(date +%Y%m%d_%H%M%S).log
 exec > >(tee -a "$LOG") 2>&1
@@ -67,9 +90,12 @@ cfg_of() {
 }
 
 # ---------------------------------------------------------------- 1. data
-step pilot_data stage0 python scripts/stage_0_manifests.py --config configs/pilot_whisper_small.yaml
+step pilot_data stage0 python scripts/stage_0_manifests.py --config configs/pilot_whisper_small.yaml $STAGE0_ARGS
 if [ ! -f "$AES_MANIFESTS/l2arctic.parquet" ] || [ ! -f "$AES_MANIFESTS/cmu_arctic.parquet" ]; then
   echo "Manifests missing; nothing else can run. Fix the data (bash chpc/2_check_data.sh)."; exit 1
+fi
+if [ "$FRESH" = "1" ]; then   # the rebuilt manifests list what is on disk now; check it once more
+  python scripts/preflight.py || exit 1
 fi
 echo "Review the count table: $AES_OUTPUTS/reports/stage_0/pilot_whisper_small/counts.csv"
 

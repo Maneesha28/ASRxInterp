@@ -17,6 +17,7 @@ CFG=$1; shift
 aes_activate
 export HF_HUB_OFFLINE=1
 cd "$AES_CODE"
+cap_workers
 ledger_init
 LOG=$AES_LOGS/$(basename "$CFG" .yaml)_$(date +%Y%m%d_%H%M%S).log
 exec > >(tee -a "$LOG") 2>&1

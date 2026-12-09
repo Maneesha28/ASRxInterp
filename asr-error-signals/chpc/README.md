@@ -63,6 +63,16 @@ This runs everything described in the next section, in order. It prints progress
 screen and also writes it to a log file. If the session ends early, run the same command
 again. Finished steps are skipped, and decoding resumes from the last finished shard.
 
+Before it uses the GPU, the runner runs a short check (`scripts/preflight.py`). The check
+stops the run if a model's weights file is missing from the cache, or if any audio or
+annotation file listed in the manifests is gone from disk. It also lowers the number of
+data-loading workers to fit the CPUs your shell may use. Two CPUs are enough, but decoding is
+slower with so few.
+
+To start everything from zero, use `FRESH=1 bash chpc/3_run_pilot.sh`. This renames the old
+`outputs` and `data/manifests` folders on scratch to `*_old_<time>` and rebuilds the
+manifests. Nothing is deleted. Remove the old folders yourself once the new run looks right.
+
 To run only the gated pilot first (Whisper small, about two to three hours), use
 `MODELS="small" bash chpc/3_run_pilot.sh`. You can run the other models later with the full
 command, and the finished steps will be skipped.
@@ -172,6 +182,7 @@ You set these as environment variables in front of the command. For example:
 - `RERUN=1` redoes steps that already finished. Decoding still reuses finished shards. To
   decode again from scratch, delete that model's folders under `outputs/words` and
   `outputs/acts`.
+- `FRESH=1` starts from zero, as described in step 4.
 - `SKIP_A1=1` skips the large-v3 sanity check.
 - `FULL_PATCH_MODELS` lists the models that get the larger patching run. The default is
   `small`. Use `""` to skip it, or `"small medium"` to add medium.

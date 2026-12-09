@@ -75,12 +75,9 @@ for m in ["torch", "transformers", "jiwer", "pandas", "pyarrow", "sklearn", "sta
 import torch
 print("  cuda available:", torch.cuda.is_available(), "| torch cuda", torch.version.cuda)
 EOF
-  HF_HUB_OFFLINE=1 python - <<'EOF' || { echo "  run chpc/1_setup_env.sh to download the models"; ok=0; }
-from huggingface_hub import snapshot_download
-for m in ["openai/whisper-small", "openai/whisper-medium", "openai/whisper-large-v3", "facebook/wav2vec2-large-960h"]:
-    snapshot_download(m, local_files_only=True)
-    print("  cached:", m)
-EOF
+  # models with their weights files, and every file the existing manifests list
+  HF_HUB_OFFLINE=1 python "$AES_CODE/scripts/preflight.py" --models openai/whisper-small openai/whisper-medium \
+    openai/whisper-large-v3 facebook/wav2vec2-large-960h || ok=0
 else
   echo "  environment $AES_ENV not found: run chpc/1_setup_env.sh"; ok=0
 fi

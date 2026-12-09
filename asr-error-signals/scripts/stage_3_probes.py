@@ -48,7 +48,11 @@ def layer_sweep(cfg, rep, df, trainer):
     tier = "sweep"
     if not layers or not any(layers.values()):
         layers, tier = stored_layers(cfg, "fixed"), "fixed"
-        rep.deviation("Sweep subset is empty; the layer sweep used the seven fixed depths instead of all layers.")
+        if cfg.acts.get("all_layers"):
+            n = sum(len(v) for v in layers.values())
+            rep.add("Layer sweep", f"All layers were stored for every word, so the sweep used those ({n} layer-state pairs).")
+        else:
+            rep.deviation("Sweep subset is empty; the layer sweep used the seven fixed depths instead of all layers.")
     dev = df[df.split == "development"]
     rows = []
     cap = cfg.acts["sweep_cap_words"]

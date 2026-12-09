@@ -228,6 +228,7 @@ def step_regimes(cfg, rep):
         dev_flags = []
         refn = utts.set_index("utt_id").ref_norm
         cache = {}
+        n_tg_fail = 0
         for r in ann.itertuples():
             if r.utt_id not in cache:
                 try:
@@ -235,8 +236,13 @@ def step_regimes(cfg, rep):
                     cache[r.utt_id] = map_annotation_to_ref(tg, refn.loc[r.utt_id].split())
                 except Exception as e:  # noqa: BLE001
                     cache[r.utt_id] = {}
-                    print(f"[5] TextGrid parse failed for {r.utt_id}: {e}")
+                    n_tg_fail += 1
+                    if n_tg_fail <= 5:
+                        print(f"[5] TextGrid parse failed for {r.utt_id}: {e}")
             dev_flags.append(cache[r.utt_id].get(int(r.ref_idx)))
+        if n_tg_fail:
+            print(f"[5] TextGrid parse failed for {n_tg_fail} utterances (first 5 shown)")
+            rep.add("Annotation files", f"{n_tg_fail} annotated utterances could not be read and were left out.")
         ann = ann.assign(deviant=dev_flags).dropna(subset=["deviant"])
         ann["deviant"] = ann.deviant.astype(int)
         vals = []
