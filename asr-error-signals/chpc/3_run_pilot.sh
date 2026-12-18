@@ -113,7 +113,7 @@ fi
 # ---------------------------------------------------------------- 3. per-model pilot runs
 for m in $MODELS; do
   cfg=$(cfg_of "$m") || continue
-  run_config "$cfg" "1 3 4 5 6 7 7b summary"
+  run_config "$cfg" "1 3 4 5 6 7 7b 8 summary"
 done
 
 # ---------------------------------------------------------------- 4. extra experiments
@@ -121,7 +121,7 @@ for m in $FULL_PATCH_MODELS; do
   cfg=$(cfg_of "$m") || continue
   base=$(run_name_of "$cfg")
   [ "$(family_of "$cfg")" = whisper ] || continue
-  if [ "$(state_get "$base")" = "skipped" ] || ! step_done "$base" stage3; then
+  if [ "$(state_get "$base")" = "skipped" ] || ! step_finished "$base" stage3; then
     echo "--- full patching for $m: skipped (its Stage 3 did not finish)"; continue
   fi
   export AES_OVERRIDES="{batch_size: $AES_WHISPER_BATCH, num_workers: $AES_WORKERS, run_name: ${base}_patchfull, patching: {subset: full, max_instances: $FULL_PATCH_MAX_INSTANCES}}"
@@ -133,7 +133,7 @@ if [ "$CONFIRM_EXPLORE" = "1" ]; then
   for m in $MODELS; do
     cfg=$(cfg_of "$m") || continue
     base=$(run_name_of "$cfg")
-    step_done "$base" stage3 || continue
+    step_finished "$base" stage3 || continue
     o=$(overrides_for "$cfg")
     export AES_OVERRIDES="${o%\}}, run_name: ${base}_explore_confirm, explore: {eval: confirmation}}"
     state_set "${base}_explore_confirm" ok

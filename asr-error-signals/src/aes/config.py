@@ -165,9 +165,13 @@ class Config(dict):
     def paths(self) -> Paths:
         p = self.get("paths") or {}
         root = Path(os.environ.get("AES_ROOT", p.get("root", PKG_ROOT)))
-        raw = Path(os.environ.get("AES_RAW", p.get("raw", root / "data" / "raw")))
-        man = Path(os.environ.get("AES_MANIFESTS", p.get("manifests", root / "data" / "manifests")))
-        out = Path(os.environ.get("AES_OUTPUTS", p.get("outputs", root / "outputs")))
+        # On CHPC, data and outputs default to scratch even if chpc/settings.sh was not sourced,
+        # so a stage run by hand never writes into the code folder in $HOME.
+        scratch = Path("/scratch/general/vast") / os.environ.get("USER", "_") / "aes"
+        base = scratch if ("AES_ROOT" not in os.environ and "root" not in p and scratch.is_dir()) else root
+        raw = Path(os.environ.get("AES_RAW", p.get("raw", base / "data" / "raw")))
+        man = Path(os.environ.get("AES_MANIFESTS", p.get("manifests", base / "data" / "manifests")))
+        out = Path(os.environ.get("AES_OUTPUTS", p.get("outputs", base / "outputs")))
         return Paths(root, raw, man, out)
 
 

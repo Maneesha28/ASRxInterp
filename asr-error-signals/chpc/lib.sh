@@ -9,7 +9,7 @@
 #     exit 3  projected GPU-hours above the budget line -> skip the rest of THIS run (ground
 #             rule 8: ask before running it), continue with the next run
 #     other   crash -> skip the rest of this run, continue with the next run
-#   A step already recorded with exit 0 is skipped unless RERUN=1 (so a killed session can
+#   A step already recorded with exit 0 (or exit 2 when STRICT=0) is skipped unless RERUN=1 (so a killed session can
 #   simply be restarted). Decoding is resumable at shard level regardless.
 
 STRICT=${STRICT:-0}
@@ -32,6 +32,10 @@ step_done() {  # step_done <run> <step> -> 0 if a successful ledger line exists
   awk -F'\t' -v r="$1" -v s="$2" '$2==r && $3==s && $4==0 {f=1} END {exit !f}' "$AES_LEDGER" 2>/dev/null
 }
 
+step_finished() {  # like step_done, but also accepts exit 2 (finished; a test or gate failed)
+  awk -F'\t' -v r="$1" -v s="$2" '$2==r && $3==s && ($4==0 || $4==2) {f=1} END {exit !f}' "$AES_LEDGER" 2>/dev/null
+}
+
 overrides_for() {  # AES_OVERRIDES for a config: batch size for Whisper, workers for all
   local cfg=$1
   if grep -q "^model: .*whisper" "$cfg"; then
@@ -49,6 +53,12 @@ step() {
   fi
   if [ "$RERUN" != "1" ] && step_done "$run" "$name"; then
     echo "--- [$run] $name: already done (ledger); set RERUN=1 to redo"
+    return 0
+  fi
+  if [ "$RERUN" != "1" ] && [ "$STRICT" != "1" ] && step_finished "$run" "$name"; then
+    # finished earlier with a failed test (exit 2); rerunning gives the same result
+    echo "--- [$run] $name: already done with a failed test (ledger); set RERUN=1 to redo"
+    state_set "$run" not-gate-valid
     return 0
   fi
   echo "=================== [$run] $name  ($(date +%Y-%m-%dT%H:%M:%S%z))"
@@ -92,7 +102,7 @@ family_of() { if grep -q "^model: .*whisper" "$1"; then echo whisper; else echo 
 # Stages 1-7 (+ summary) for one config. Stage 5 (patching) and Stage 6 (DRO confidence) only
 # for Whisper, matching the plan (wav2vec2 runs Stages 1-4; Stage 7 is extra).
 run_config() {
-  local cfg=$1 stages=${2:-"1 3 4 5 6 7 7b summary"}
+  local cfg=$1 stages=${2:-"1 3 4 5 6 7 7b 8 summary"}
   local run fam
   run=$(run_name_of "$cfg")
   fam=$(family_of "$cfg")
@@ -112,8 +122,9 @@ run_config() {
       6) [ "$fam" = whisper ] && step "$run" stage6 python scripts/stage_6_confidence.py --config "$cfg" ;;
       7) step "$run" stage7    python scripts/stage_7_explore.py  --config "$cfg" ;;
       7b) step "$run" stage7b  python scripts/stage_7_explore.py  --config "$cfg" --report-stage 7b ;;
+      8) step "$run" stage8    python scripts/stage_8_accent_penalty.py --config "$cfg" ;;   # CPU only
       summary) RERUN=1 step "$run" summary python scripts/make_summary.py --config "$cfg" ;;   # cheap; always refresh
-      *) echo "unknown stage '$s' (use 1 3 4 5 6 7 7b summary)"; return 1 ;;
+      *) echo "unknown stage '$s' (use 1 3 4 5 6 7 7b 8 summary)"; return 1 ;;
     esac
   done
   unset AES_OVERRIDES

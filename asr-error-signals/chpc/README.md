@@ -165,6 +165,16 @@ reuses Stage 7's saved word scores, so it is quick.
   noise and rotation split for the low-WER and high-WER halves. If the gap shrinks for the
   low-WER half, the group gap is mostly an accuracy effect.
 
+**Stage 8 is the decisive test for the project's framing.** It needs no GPU and reads only
+what Stage 1 saved. L2-ARCTIC annotators marked every mispronounced sound in about 150
+utterances per speaker. Stage 8 takes the non-native words with no marked error, which were
+pronounced correctly, and compares them with native readings of the same word in the same
+sentence. It asks three questions. Are those words wrong more often? Are their errors more
+often filled in by the language prior? And does the model use the audio less for them? If the
+answers are yes, the model penalizes accent itself, not only mispronunciation. The report
+ends with a plain verdict. Its intervals resample speakers and then their utterances, because
+four native speakers alone are too few for a reliable interval.
+
 Stage 7 also reports results by first language and by gender. These are descriptive only,
 because L2-ARCTIC has four speakers per first language.
 
