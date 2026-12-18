@@ -175,6 +175,16 @@ answers are yes, the model penalizes accent itself, not only mispronunciation. T
 ends with a plain verdict. Its intervals resample speakers and then their utterances, because
 four native speakers alone are too few for a reliable interval.
 
+**Stage 9 checks whether the recording setup explains the Stage 8 penalty.** All native
+speakers come from CMU ARCTIC and all non-native speakers from L2-ARCTIC, which were recorded
+differently. Stage 9 makes a copy of CMU ARCTIC that sounds like L2-ARCTIC's recordings: the
+same average spectrum, the same background-noise level and the same loudness. It then decodes
+only that copy and reruns Stage 8 with it as the native side. The L2-ARCTIC results are reused.
+Run it with `bash chpc/5_channel_control.sh` on the GPU node, after the pilot runs are done.
+The whole control takes under an hour. Each model's verdict is in
+`reports/stage_9/l2chan_<model>/report.md`. If most of the penalty remains, the recording
+setup does not explain it. Reverberation is not matched, and the report says so.
+
 Stage 7 also reports results by first language and by gender. These are descriptive only,
 because L2-ARCTIC has four speakers per first language.
 

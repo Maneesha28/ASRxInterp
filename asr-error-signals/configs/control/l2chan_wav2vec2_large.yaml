@@ -1,0 +1,15 @@
+# Recording-matching control (Stage 9) for pilot_wav2vec2_large. See l2chan_whisper_large_v3.yaml.
+run_name: l2chan_wav2vec2_large
+model: facebook/wav2vec2-large-960h
+corpora: [l2arctic, cmu_arctic_l2chan]
+group_scheme: native
+seed: 13
+dtype: float16
+batch_size: 1
+num_workers: 8
+utts_per_shard: 4000            # must equal the pilot config, so L2-ARCTIC shards line up and are reused
+acts: {enabled: false}
+ablation: {enabled: false}
+a1: {enforce: false}
+budget: {stage12_gpu_hours: null, benchmark_utts: 500}
+control: {base_run: pilot_wav2vec2_large, source_corpus: cmu_arctic, target_corpus: l2arctic}
