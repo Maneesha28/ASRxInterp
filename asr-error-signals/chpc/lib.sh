@@ -123,8 +123,10 @@ run_config() {
       7) step "$run" stage7    python scripts/stage_7_explore.py  --config "$cfg" ;;
       7b) step "$run" stage7b  python scripts/stage_7_explore.py  --config "$cfg" --report-stage 7b ;;
       8) step "$run" stage8    python scripts/stage_8_accent_penalty.py --config "$cfg" ;;   # CPU only
+      10) [ "$fam" = whisper ] && step "$run" stage10 python scripts/stage_10_where.py --config "$cfg" ;;
+      11) [ "$fam" = whisper ] && step "$run" stage11 python scripts/stage_11_intervene.py --config "$cfg" ;;
       summary) RERUN=1 step "$run" summary python scripts/make_summary.py --config "$cfg" ;;   # cheap; always refresh
-      *) echo "unknown stage '$s' (use 1 3 4 5 6 7 7b 8 summary)"; return 1 ;;
+      *) echo "unknown stage '$s' (use 1 3 4 5 6 7 7b 8 10 11 summary)"; return 1 ;;
     esac
   done
   unset AES_OVERRIDES

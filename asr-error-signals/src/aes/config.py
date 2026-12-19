@@ -154,6 +154,12 @@ class Config(dict):
         return model_tag(self["model"])
 
     @property
+    def words_tag(self) -> str:
+        """Folder name for Stage 1 word tables. Defaults to the model tag; an intervention run
+        (Stage 11) sets its own, so its word tables never mix with the plain model's."""
+        return self.get("words_tag") or self.model_tag
+
+    @property
     def family(self) -> str:
         return model_family(self["model"])
 

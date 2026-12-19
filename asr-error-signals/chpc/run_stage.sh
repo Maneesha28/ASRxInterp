@@ -9,11 +9,12 @@
 #
 # Stages: 0 1 3 4 5 6 7 7b 8 summary   (1 = prepare + benchmark + decode + finalize; 2 runs inside 1;
 #         7b = word-identity and WER-matched controls, reusing Stage 7's cached scores;
-#         8 = accent penalty beyond mispronunciation, CPU only)
+#         8 = accent penalty beyond mispronunciation, CPU only;
+#         10 = where the penalty appears (pilot configs); 11 = cross-attention intervention (control configs))
 set -uo pipefail
 source "$(dirname "$0")/settings.sh"
 source "$(dirname "$0")/lib.sh"
-[ $# -ge 2 ] || { sed -n 2,11p "$0"; exit 1; }
+[ $# -ge 2 ] || { sed -n 2,13p "$0"; exit 1; }
 CFG=$1; shift
 aes_activate
 export HF_HUB_OFFLINE=1

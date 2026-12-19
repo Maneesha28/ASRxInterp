@@ -51,7 +51,7 @@ def shard_plan(cfg: Config) -> list[tuple[str, int, pd.DataFrame]]:
 
 
 def words_shard_dir(cfg: Config, corpus: str, i: int) -> Path:
-    return cfg.paths.words / cfg.model_tag / corpus / f"shard_{i:04d}"
+    return cfg.paths.words / cfg.words_tag / corpus / f"shard_{i:04d}"
 
 
 def acts_shard_dir(cfg: Config, corpus: str, i: int) -> Path:
@@ -175,7 +175,7 @@ def run_shard(cfg: Config, runner, corpus: str, i: int, df: pd.DataFrame, abl_re
 
 def load_stage1(cfg: Config, corpora: list[str] | None = None, model_tag: str | None = None):
     """Concatenate word, deletion and utterance tables across shards."""
-    mt = model_tag or cfg.model_tag
+    mt = model_tag or cfg.words_tag
     W, D, U, S = [], [], [], []
     for c in corpora or cfg.corpora:
         root = cfg.paths.words / mt / c

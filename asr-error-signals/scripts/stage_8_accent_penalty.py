@@ -86,7 +86,7 @@ def reference_table(cfg, man):
     words["n_bad_before"] = (words.error_type != "hit").astype(int).groupby(words.utt_id).cumsum() \
         - (words.error_type != "hit").astype(int)
     words["prefix_clean"] = (words.n_bad_before == 0) & (words.word_idx == words.ref_idx)
-    keep = ["utt_id", "ref_idx", "error_type", "conf_min", "prefix_clean"] + \
+    keep = ["utt_id", "ref_idx", "word_idx", "error_type", "conf_min", "prefix_clean"] + \
            (["regime", "prior_support_sil", "audio_dep_sil"] if has_abl else [])
     r = words[words.ref_idx >= 0][keep].rename(columns={"error_type": "status"})
     d = dels[["utt_id", "ref_idx"]].assign(status="del", conf_min=np.nan, prefix_clean=False)
@@ -113,6 +113,51 @@ def deviant_flags(ann_utts: pd.DataFrame, refn: pd.Series) -> tuple[dict, int]:
         for i, dev in m.items():
             out[(u, i)] = int(dev)
     return out, fail
+
+
+# ------------------------------------------------------------------ word classes (shared with Stages 10 and 11)
+def classified_words(cfg, rep, split: str = "all"):
+    """One row per reference word of native and annotated non-native utterances, with its class
+    (N native, C canonical non-native, D deviant non-native), outcomes and matching key.
+    Returns (None, False) if the run has no L2-ARCTIC data."""
+    man = manifest(cfg)
+    if "l2arctic" not in set(man.corpus):
+        return None, False
+    ref, has_abl, refn = reference_table(cfg, man)
+    ref = ref.merge(man[["utt_id", "spk", "split", "group", "corpus", "sentence_id", "has_phone_annotation",
+                         "audio_path", "first_language"]], on="utt_id")
+    if split != "all":
+        ref = ref[ref.split == split]
+
+    ann_utts = man[man.has_phone_annotation.fillna(False).astype(bool) & man.utt_id.isin(ref.utt_id)] \
+        .drop_duplicates("utt_id")
+    flags, n_fail = deviant_flags(ann_utts, refn)
+    rep.check("annotations read", n_fail == 0 and len(flags) > 0,
+              f"{len(ann_utts) - n_fail} of {len(ann_utts)} annotated utterances read; {len(flags)} words mapped")
+    ref["deviant"] = [flags.get((u, i), np.nan) for u, i in zip(ref.utt_id, ref.ref_idx)]
+    ref["cls"] = np.where(ref.group == "native", "N",
+                          np.where(ref.deviant == 0, "C", np.where(ref.deviant == 1, "D", None)))
+    ref = ref[ref.cls.notna()].copy()
+
+    # per-word outcomes
+    ref["err"] = (ref.status != "hit").astype(float)
+    ref["sub"] = (ref.status == "sub").astype(float)
+    ref["silent_err"] = ((ref.status == "sub") & (ref.conf_min >= CONF_SILENT)).astype(float)
+    if has_abl:
+        ref["prior_completed"] = np.where(ref.status == "sub", (ref.regime == "prior-completed").astype(float), np.nan)
+        ok = (ref.status == "hit") & ref.prefix_clean & ref.audio_dep_sil.notna()
+        ref["log_audio_dep"] = np.where(ok, np.log10(ref.audio_dep_sil.clip(lower=1e-6)), np.nan)
+    ref["key"] = ref.sentence_id.astype(str) + "#" + ref.ref_idx.astype(str)
+    return ref, has_abl
+
+
+def matched_positions(ref: pd.DataFrame):
+    """Rows at keys read by native speakers AND by annotated non-native speakers, with key_code."""
+    keys_n = set(ref.loc[ref.cls == "N", "key"])
+    keys_c = set(ref.loc[ref.cls.isin(["C", "D"]), "key"])
+    m = ref[ref.key.isin(keys_n & keys_c)].copy()
+    m["key_code"] = pd.factorize(m.key)[0]
+    return m, keys_n, keys_c
 
 
 # ------------------------------------------------------------------ estimators
@@ -184,41 +229,11 @@ def main() -> int:
             f"`{args.split}`. Primary outcomes P1-P3 were fixed before the data were looked at; "
             "see the script's docstring for how to read them.")
 
-    man = manifest(cfg)
-    if "l2arctic" not in set(man.corpus):
+    ref, has_abl = classified_words(cfg, rep, args.split)
+    if ref is None:
         rep.add("Skipped", "This run has no L2-ARCTIC data.")
         return rep.finish()
-    ref, has_abl, refn = reference_table(cfg, man)
-    ref = ref.merge(man[["utt_id", "spk", "split", "group", "corpus", "sentence_id", "has_phone_annotation",
-                         "audio_path", "first_language"]], on="utt_id")
-    if args.split != "all":
-        ref = ref[ref.split == args.split]
-
-    ann_utts = man[man.has_phone_annotation.fillna(False).astype(bool) & man.utt_id.isin(ref.utt_id)] \
-        .drop_duplicates("utt_id")
-    flags, n_fail = deviant_flags(ann_utts, refn)
-    rep.check("annotations read", n_fail == 0 and len(flags) > 0,
-              f"{len(ann_utts) - n_fail} of {len(ann_utts)} annotated utterances read; {len(flags)} words mapped")
-    ref["deviant"] = [flags.get((u, i), np.nan) for u, i in zip(ref.utt_id, ref.ref_idx)]
-    ref["cls"] = np.where(ref.group == "native", "N",
-                          np.where(ref.deviant == 0, "C", np.where(ref.deviant == 1, "D", None)))
-    ref = ref[ref.cls.notna()].copy()
-
-    # per-word outcomes
-    ref["err"] = (ref.status != "hit").astype(float)
-    ref["sub"] = (ref.status == "sub").astype(float)
-    ref["silent_err"] = ((ref.status == "sub") & (ref.conf_min >= CONF_SILENT)).astype(float)
-    if has_abl:
-        ref["prior_completed"] = np.where(ref.status == "sub", (ref.regime == "prior-completed").astype(float), np.nan)
-        ok = (ref.status == "hit") & ref.prefix_clean & ref.audio_dep_sil.notna()
-        ref["log_audio_dep"] = np.where(ok, np.log10(ref.audio_dep_sil.clip(lower=1e-6)), np.nan)
-
-    # matched positions: keys read by native speakers AND by annotated non-native speakers
-    ref["key"] = ref.sentence_id.astype(str) + "#" + ref.ref_idx.astype(str)
-    keys_n = set(ref.loc[ref.cls == "N", "key"])
-    keys_c = set(ref.loc[ref.cls.isin(["C", "D"]), "key"])
-    m = ref[ref.key.isin(keys_n & keys_c)].copy()
-    m["key_code"] = pd.factorize(m.key)[0]
+    m, keys_n, keys_c = matched_positions(ref)
     counts = (m.groupby("cls").agg(words=("key", "size"), positions=("key", "nunique"), speakers=("spk", "nunique"),
                                    errors=("err", "sum"), subs=("sub", "sum")).reset_index())
     write_table(counts, rep.dir / "counts")

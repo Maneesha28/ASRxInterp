@@ -185,6 +185,25 @@ The whole control takes under an hour. Each model's verdict is in
 `reports/stage_9/l2chan_<model>/report.md`. If most of the penalty remains, the recording
 setup does not explain it. Reverberation is not matched, and the report says so.
 
+**Stages 10 and 11 ask where the penalty arises and whether it can be reduced.** Run both with
+`bash chpc/6_where_and_fix.sh` on the GPU node, after step 5. They cover the Whisper models
+only.
+
+- *Stage 10* reads the decoder's saved hidden states through the logit lens. The logit lens
+  applies the model's own output layer to an intermediate layer. It compares correctly
+  pronounced non-native words with native readings of the same words, layer by layer. It uses
+  only words whose earlier words were all right, so the text the decoder has seen is the same.
+  If the gap is already there when the word first becomes readable, the decoder gets weaker
+  evidence from the audio from the start. If the gap grows only in the last layers, the
+  penalty arises late in the decoder.
+- *Stage 11* multiplies the output of the decoder's cross-attention by a factor while decoding.
+  Cross-attention is the step where the decoder reads the audio. A factor above 1 makes the
+  decoder lean more on the audio, and a factor below 1 makes it lean less. It decodes the
+  annotated L2-ARCTIC recordings and the matching native recordings once per setting, and then
+  reruns the Stage 8 comparison. A useful fix lowers the penalty without raising native errors.
+  The setting with factor 1 must reproduce Stage 8; the report checks this. Large-v3 takes
+  about 1.5 hours.
+
 Stage 7 also reports results by first language and by gender. These are descriptive only,
 because L2-ARCTIC has four speakers per first language.
 
