@@ -204,6 +204,16 @@ only.
   The setting with factor 1 must reproduce Stage 8; the report checks this. Large-v3 takes
   about 1.5 hours.
 
+**Stage 12 asks whether the penalty sits in the word or in its context.** Run it with
+`bash chpc/7_splice.sh` on the GPU node, after step 5. It cuts a correctly pronounced
+non-native word out of its recording and pastes it into another speaker's recording of the
+same sentence, in place of that speaker's word. It does the same with a native word. Each word
+goes into two native recordings, two non-native recordings, and back into its own recording.
+If the same word audio is recognized worse inside an accented recording, the model reacts to
+the speaker's accent, not only to the word. First the script finds every word's start and end
+with a forced aligner, which uses wav2vec2 and the known transcript. It checks these times
+against the L2-ARCTIC annotators' times. The verdict is in `reports/stage_12/splice_<model>/`.
+
 Stage 7 also reports results by first language and by gender. These are descriptive only,
 because L2-ARCTIC has four speakers per first language.
 

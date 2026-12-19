@@ -1,0 +1,17 @@
+# Cross-splicing (Stage 12) with whisper-small: decodes the spliced recordings only (corpus "splice",
+# built once by stage_12_splice.py --step build). No hidden states, no ablations.
+run_name: splice_whisper_small
+model: openai/whisper-small
+corpora: [splice]
+group_scheme: native
+seed: 13
+dtype: float16
+batch_size: 32
+num_workers: 8
+utts_per_shard: 4000
+decode: {num_beams: 1, do_sample: false, language: en, task: transcribe, max_new_tokens: 128}
+acts: {enabled: false}
+ablation: {enabled: false}
+a1: {enforce: false}
+budget: {stage12_gpu_hours: null, benchmark_utts: 500}
+splice: {n_slots: 1600, native_corpus: cmu_arctic_l2chan, native_align_corpus: cmu_arctic}
