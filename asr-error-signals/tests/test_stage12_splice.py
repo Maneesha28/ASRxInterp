@@ -34,6 +34,20 @@ def test_ctc_viterbi_recovers_spans():
     assert ctc_viterbi(_logp_for_path([5, 0, 5]), [5, 5], 0).tolist() == [[0, 0], [2, 2]]
 
 
+def test_ctc_viterbi_long_transcript():
+    # more than 127 path states: the backtrack index must not overflow int8 (NumPy 2 promotion rules)
+    rng = np.random.default_rng(0)
+    toks = [int(k) for k in rng.integers(1, 10, 120)]
+    path, spans_true = [], []
+    for k in toks:
+        path.append(0)
+        spans_true.append([len(path), len(path) + 1])
+        path += [k, k]
+    path.append(0)
+    spans = ctc_viterbi(_logp_for_path(path), toks, 0)
+    assert spans is not None and spans.tolist() == spans_true
+
+
 def test_word_times_and_cut_points():
     c2i = {"A": 5, "B": 6, "C": 7, "|": 4}
     toks, ranges = word_char_tokens(["ab", "c"], c2i)

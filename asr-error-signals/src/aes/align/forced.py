@@ -47,7 +47,7 @@ def ctc_viterbi(logp: np.ndarray, tokens: list[int], blank: int = 0) -> np.ndarr
     states = np.empty(T, np.int64)
     for t in range(T - 1, -1, -1):
         states[t] = s
-        s -= back[t, s]
+        s = int(s) - int(back[t, s])  # plain ints: under NumPy 2, int - int8 stays int8 and overflows past 127
     spans = np.full((L, 2), -1, np.int64)
     for t, st in enumerate(states):
         if st % 2 == 1:
