@@ -124,15 +124,24 @@ def step_align(cfg, rep, args):
         for i, (s, e) in tg.items():
             if (r.utt_id, i) in Ai.index:
                 a = Ai.loc[(r.utt_id, i)]
-                errs.append((abs(a.start - s), abs(a.end - e)))
-    E = np.array(errs)
+                errs.append((a.start - s, a.end - e))
+    D = np.array(errs)                     # signed: aligner minus annotator (positive = aligner later)
+    E = np.abs(D)
     if len(E):
         med, p90 = float(np.median(E)), float(np.quantile(E, 0.9))
+        bias_s, bias_e = float(np.median(D[:, 0])), float(np.median(D[:, 1]))
         rep.check(f"word boundaries agree with the annotators (median error <= {o['max_boundary_err_s']} s)",
                   med <= o["max_boundary_err_s"],
                   f"median {med * 1000:.0f} ms, 90th percentile {p90 * 1000:.0f} ms over {len(E)} words")
+        rep.add("Boundary error by side",
+                f"Starts: median absolute error {np.median(E[:, 0]) * 1000:.0f} ms, median signed error "
+                f"{bias_s * 1000:+.0f} ms. Ends: median absolute error {np.median(E[:, 1]) * 1000:.0f} ms, median "
+                f"signed error {bias_e * 1000:+.0f} ms. A positive signed error means the aligner puts the "
+                "boundary later than the annotators. A large signed error is a constant shift, which matters "
+                "less than scatter, because the cuts sit midway between words.")
         write_json({"median_s": med, "p90_s": p90, "n_words": len(E),
-                    "median_start_s": float(np.median(E[:, 0])), "median_end_s": float(np.median(E[:, 1]))},
+                    "median_start_s": float(np.median(E[:, 0])), "median_end_s": float(np.median(E[:, 1])),
+                    "signed_median_start_s": bias_s, "signed_median_end_s": bias_e},
                    sdir(cfg) / "alignment_check.json")
     else:
         rep.check("annotated word times available for the alignment check", False, "none read")

@@ -4,6 +4,7 @@
 #
 #   bash chpc/7_splice.sh                         # all four models
 #   MODELS="large_v3 wav2vec2" bash chpc/7_splice.sh
+#   ACCEPT_ALIGN=1 bash chpc/7_splice.sh          # decode even if the alignment check failed
 #
 #   align    word times for every recording (wav2vec2 forced alignment, checked against the
 #            L2-ARCTIC annotators' times); once, about 15-30 minutes
@@ -31,7 +32,14 @@ state_set splice_build ok
 step splice_build align python $S12 --config $BASE --step align
 step splice_build build python $S12 --config $BASE --step build
 if [ "$(state_get splice_build)" != ok ]; then
-  echo "Alignment or build did not pass; read reports/stage_12_align and stage_12_build first."; print_state; exit 1
+  if [ "${ACCEPT_ALIGN:-0}" = 1 ]; then
+    echo "Alignment or build did not pass, but ACCEPT_ALIGN=1: decoding anyway. The splice-cost rows of the"
+    echo "Stage 12 report (spliced vs unspliced) show whether the word boundaries were good enough."
+  else
+    echo "Alignment or build did not pass; read reports/stage_12_align and stage_12_build first."
+    echo "To decode anyway and judge the splices from the splice cost: ACCEPT_ALIGN=1 bash chpc/7_splice.sh"
+    print_state; exit 1
+  fi
 fi
 for m in $MODELS; do
   cfg=$(cfg_of "$m")
