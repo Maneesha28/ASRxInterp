@@ -37,6 +37,11 @@ Robustness checks (added after the first run, which found a larger splice cost f
   cut quality  loudness at every cut point, scaled from the recording's background (0) to its speech
                level (1). Compared between native and non-native recordings, and the effects are
                recomputed on slots whose every cut falls in a pause (<= quiet_cut, also 0.2 and 0.4).
+  loudness     a linear model over all slots: error ~ cell + cut loudness (host, donor), giving the
+               effects at equal cut loudness.
+  same L1      within accented hosts, the non-native minus native word error when the host shares the
+               donor's first language vs when it does not (the same host gets both words, so host
+               difficulty cancels). Tests whether accented words benefit from a matching accent.
   carry-over   the effects recomputed on recordings in which every word before the target was
                recognized correctly, so an earlier error cannot pull the target wrong. This selects
                easier recordings, more so in accented hosts, so it is a conservative test of CE.
@@ -77,7 +82,8 @@ from aes.runlog import Report, seed_everything  # noqa: E402
 FADE_S = 0.01
 DEFAULTS = {"aligner": "facebook/wav2vec2-large-960h", "n_slots": 1600, "min_word_s": 0.10, "min_chars": 3,
             "native_corpus": "cmu_arctic_l2chan", "native_align_corpus": "cmu_arctic",
-            "max_boundary_err_s": 0.05, "quiet_cut": 0.3}
+            "max_boundary_err_s": 0.05, "quiet_cut": 0.3,
+            "min_l1_pairs": 30}
 
 
 def sdir(cfg: Config) -> Path:
@@ -438,6 +444,50 @@ def _fmt(R: pd.DataFrame, k: str) -> str:
     return f"{r.estimate:+.4f} [{r.ci_lo:+.4f}, {r.ci_hi:+.4f}]"
 
 
+def adjusted_effects(T: pd.DataFrame) -> dict:
+    """Linear model on the spliced recordings: err ~ cell + loudness at the host cuts + loudness at the donor
+    cuts. The cell coefficients give the word and context effects at equal cut loudness."""
+    S = T[(T.host_type != "self") & T.q_host.notna() & T.q_donor.notna()]
+    cell = S.word_src + S.host_type
+    X = np.column_stack([np.ones(len(S)), cell == "LN", cell == "NL", cell == "NN", S.q_host, S.q_donor]).astype(float)
+    b = np.linalg.lstsq(X, S.err.to_numpy(float), rcond=None)[0]
+    LL, LN, NL, NN = 0.0, b[1], b[2], b[3]                            # relative to LL; differences are exact
+    return {"CE_adj": ((LL - LN) + (NL - NN)) / 2, "WE_adj": ((LN - NN) + (LL - NL)) / 2,
+            "coef_q_host": b[4], "coef_q_donor": b[5]}
+
+
+def l1_table(D: pd.DataFrame, l1: dict) -> pd.DataFrame:
+    """One row per (slot, accented host): the error of the non-native word and of the native word pasted into
+    that same host, and whether the host speaker shares the non-native donor's first language."""
+    H = D[D.host_type == "L"]
+    P = H.pivot_table(index=["slot", "host_utt"], columns="word_src", values="err", aggfunc="mean").dropna()
+    don = D[(D.word_src == "L") & (D.host_type == "self")].drop_duplicates("slot").set_index("slot").donor_utt
+    P = P.reset_index()
+    P["same_l1"] = [l1.get(don.get(sl)) is not None and l1.get(don.get(sl)) == l1.get(h)
+                    for sl, h in zip(P.slot, P.host_utt)]
+    P["d"] = P.L - P.N
+    P["L_spk"] = [str(don.get(sl, "")).split("/")[1] if "/" in str(don.get(sl, "")) else "" for sl in P.slot]
+    return P
+
+
+def l1_stats(P: pd.DataFrame) -> dict:
+    sm, df = P[P.same_l1], P[~P.same_l1]
+    return {"LL_same": sm.L.mean(), "LL_diff": df.L.mean(), "LL_same_minus_diff": sm.L.mean() - df.L.mean(),
+            "gap_same": sm.d.mean(), "gap_diff": df.d.mean(), "gap_same_minus_diff": sm.d.mean() - df.d.mean()}
+
+
+def boot_stats(T: pd.DataFrame, fn, nb: int, seed: int) -> pd.DataFrame:
+    pt = fn(T)
+    dist = pd.DataFrame([fn(b) for b in boot_cells(T.reset_index(drop=True), nb, seed)])
+    rows = []
+    for k, v in pt.items():
+        d = dist[k].dropna()
+        p = float(min(1.0, 2 * min((d <= 0).mean(), (d >= 0).mean()))) if len(d) else np.nan
+        rows.append({"quantity": k, "estimate": v, "ci_lo": d.quantile(0.025) if len(d) else np.nan,
+                     "ci_hi": d.quantile(0.975) if len(d) else np.nan, "p_boot": p})
+    return pd.DataFrame(rows)
+
+
 def robustness(cfg, rep, D: pd.DataFrame, ref: pd.DataFrame, R_all: pd.DataFrame, nb: int, o) -> dict:
     """Check 1: are the effects made by bad cuts? Check 2: is the context effect error carry-over?"""
     thr = float(o.get("quiet_cut", 0.3))
@@ -471,7 +521,9 @@ def robustness(cfg, rep, D: pd.DataFrame, ref: pd.DataFrame, R_all: pd.DataFrame
         qd = {(u, i): max(a, b) for u, i, a, b in zip(Q.utt_id, Q.ref_idx, Q.q_start, Q.q_end)}
         qmax = lambda u, i: qd.get((u, i), np.nan)  # noqa: E731
         D = D.copy()
-        D["q_rec"] = [max(qmax(h, i), qmax(d, i)) for h, d, i in zip(D.host_utt, D.donor_utt, D.ref_idx)]
+        D["q_host"] = [qmax(h, i) for h, i in zip(D.host_utt, D.ref_idx)]
+        D["q_donor"] = [qmax(d, i) for d, i in zip(D.donor_utt, D.ref_idx)]
+        D["q_rec"] = D[["q_host", "q_donor"]].max(axis=1, skipna=False)
         D["slot_q"] = D.groupby("slot").q_rec.transform("max")
         sp = D[D.host_type != "self"]
         eq = sp.assign(quiet=sp.q_rec <= thr).groupby(["word_src", "host_type", "quiet"]).err.agg(["size", "mean"])
@@ -487,6 +539,18 @@ def robustness(cfg, rep, D: pd.DataFrame, ref: pd.DataFrame, R_all: pd.DataFrame
                       note="quiet = all four cut points of the recording (two in the host, two in the donor) are quiet. "
                            "If loud cuts have clearly higher error, cut quality matters for these results.")
         out["cut_quality"] = by.reset_index().to_dict("records")
+        RA = boot_stats(D, adjusted_effects, nb, cfg.seed)
+        write_table(RA, rep.dir / "effects_loudness_adjusted")
+        ra = RA.set_index("quantity")
+        f = lambda k: f"{ra.loc[k, 'estimate']:+.4f} [{ra.loc[k, 'ci_lo']:+.4f}, {ra.loc[k, 'ci_hi']:+.4f}]"  # noqa: E731
+        rep.add("Check 1b: effects at equal cut loudness (all slots)",
+                f"A linear model of the pasted word's error on the cell plus the loudness at the host's cuts and at "
+                f"the donor's cuts (the louder of each pair), over all spliced recordings. At equal cut loudness: "
+                f"context effect {f('CE_adj')}, word effect {f('WE_adj')} (unadjusted: CE {_fmt(R_all, 'CE')}, "
+                f"WE {_fmt(R_all, 'WE')}). Change in error per unit of loudness (0 = background, 1 = speech): "
+                f"host cuts {f('coef_q_host')}, donor cuts {f('coef_q_donor')}. If the adjusted effects match the "
+                f"unadjusted ones, cut placement does not explain them.")
+        out["loudness_adjusted"] = RA.to_dict("records")
         for t in sorted({0.2, thr, 0.4}):
             add(f"quiet_slots_{t:g}", D[D.slot_q <= t],
                 f"slots whose every cut (all 10 recordings) is at or below {t:g}")
@@ -510,6 +574,37 @@ def robustness(cfg, rep, D: pd.DataFrame, ref: pd.DataFrame, R_all: pd.DataFrame
     rep.add("Check 2: carry-over",
             "Share of recordings in which every word before the target was recognized correctly, by cell: "
             + ", ".join(f"{w}{h if h != 'self' else ' self'} {v:.0%}" for (w, h), v in pre.items()) + ".")
+    # ---- check 3: does an accented word do better in a host with the same first language?
+    try:
+        m2 = load_manifest(cfg.paths, "l2arctic")
+        l1 = dict(zip(m2.utt_id, m2.first_language))
+        P = l1_table(D, l1)
+        n_same = int(P.same_l1.sum())
+        k_min = int(o.get("min_l1_pairs", 30))
+        if n_same >= k_min and (~P.same_l1).sum() >= k_min:
+            RL = boot_stats(P, l1_stats, nb, cfg.seed)
+            write_table(RL, rep.dir / "same_l1")
+            rl = RL.set_index("quantity")
+            g = lambda k: f"{rl.loc[k, 'estimate']:+.4f} [{rl.loc[k, 'ci_lo']:+.4f}, {rl.loc[k, 'ci_hi']:+.4f}]"  # noqa: E731
+            sig = rl.loc["gap_same_minus_diff"]
+            rep.add("Check 3: same first language",
+                    f"Accented hosts that share the non-native donor's first language: {n_same} of {len(P)} "
+                    f"(slot, host) pairs. Error of the non-native word: same first language "
+                    f"{rl.loc['LL_same', 'estimate']:.4f}, different {rl.loc['LL_diff', 'estimate']:.4f} "
+                    f"(difference {g('LL_same_minus_diff')}). The same host also received the native word, so the "
+                    f"fair comparison is the non-native minus native error in the same host: "
+                    f"{rl.loc['gap_same', 'estimate']:+.4f} with the same first language, "
+                    f"{rl.loc['gap_diff', 'estimate']:+.4f} with a different one; difference {g('gap_same_minus_diff')}. "
+                    + ("A host with the same first language helps the accented word: the model benefits when the "
+                       "surrounding speech matches the word's accent." if sig.ci_hi < 0 else
+                       "A host with the same first language hurts the accented word." if sig.ci_lo > 0 else
+                       "No clear difference: sharing the first language does not measurably help the accented word "
+                       "with this many cases."))
+            out["same_l1"] = RL.to_dict("records")
+        else:
+            rep.add("Check 3: same first language", f"too few cases ({n_same} same-language pairs)")
+    except Exception as e:  # noqa: BLE001
+        rep.add("Check 3: same first language", f"not run: {e}")
     # verdict
     sd = S.set_index("subset") if len(S) else pd.DataFrame()
     lines = []

@@ -145,7 +145,9 @@ def corpus(tmp_path, monkeypatch):
                 uid = f"{corpus}/{spk}/{sid}"
                 rows[corpus].append({"utt_id": uid, "speaker_id": spk, "audio_path": str(p), "ref_text": texts[sid],
                                      "sentence_id": sid, "split": "development", "native": corpus != "l2arctic",
-                                     "has_phone_annotation": corpus == "l2arctic"})
+                                     "has_phone_annotation": corpus == "l2arctic",
+                                     "first_language": "A" if spk in ("L0", "L1") else
+                                     ("B" if corpus == "l2arctic" else "English")})
                 for i, w in enumerate(words):
                     s = i * dur
                     A.append((uid, corpus, i, w, s, s + 0.3, max(0, s - 0.05), s + 0.35, len(x) / 16000))
@@ -157,7 +159,7 @@ def corpus(tmp_path, monkeypatch):
         "run_name": "splice_t", "model": "openai/whisper-tiny", "corpora": ["splice"], "seed": 13,
         "paths": {"root": str(tmp_path), "manifests": str(man_dir), "outputs": str(tmp_path / "o")},
         "probes": {"n_boot": 200},
-        "splice": {"n_slots": 16, "min_word_s": 0.1, "min_chars": 3}}))
+        "splice": {"n_slots": 16, "min_word_s": 0.1, "min_chars": 3, "min_l1_pairs": 1}}))
     from aes.config import load_config
     cfg = load_config(cfgp)
     s12.sdir(cfg).mkdir(parents=True, exist_ok=True)
@@ -222,3 +224,24 @@ def test_build_and_analyze(corpus, monkeypatch):
     assert S.loc["quiet_slots_0.3", "n"] == (D2.ref_idx != 0).sum()
     assert abs(S.loc["quiet_slots_0.3", "CE"] - 0.06) < 0.03
     assert "survives clean cuts" in dict(rep.sections)["Robustness verdict"]
+    # loudness-adjusted effects: errors were planted independently of the cuts, so the adjustment changes little
+    RA = pd.read_csv(rep.dir / "effects_loudness_adjusted.csv").set_index("quantity")
+    assert abs(RA.loc["CE_adj", "estimate"] - 0.06) < 0.03 and abs(RA.loc["WE_adj", "estimate"] - 0.02) < 0.03
+    # same first language: no planted benefit, so the check runs and finds no clear difference
+    assert (rep.dir / "same_l1.csv").exists(), dict(rep.sections).get("Check 3: same first language")
+    RL = pd.read_csv(rep.dir / "same_l1.csv").set_index("quantity")
+    assert {"gap_same", "gap_diff", "gap_same_minus_diff"} <= set(RL.index)
+    assert "Check 3: same first language" in dict(rep.sections)
+
+
+def test_l1_table_and_stats():
+    # one slot, non-native donor from speaker "a" (L1 X); hosts h1 (X, same) and h2 (Y, different)
+    rows = [("L", "self", "l2arctic/a/s1", "l2arctic/a/s1", 0.0),
+            ("L", "L", "l2arctic/h1/s1", "l2arctic/a/s1", 0.0), ("N", "L", "l2arctic/h1/s1", "n/x/s1", 0.0),
+            ("L", "L", "l2arctic/h2/s1", "l2arctic/a/s1", 1.0), ("N", "L", "l2arctic/h2/s1", "n/x/s1", 0.0)]
+    D = pd.DataFrame(rows, columns=["word_src", "host_type", "host_utt", "donor_utt", "err"]).assign(slot=0)
+    l1 = {"l2arctic/a/s1": "X", "l2arctic/h1/s1": "X", "l2arctic/h2/s1": "Y"}
+    P = s12.l1_table(D, l1)
+    assert P.set_index("host_utt").same_l1.to_dict() == {"l2arctic/h1/s1": True, "l2arctic/h2/s1": False}
+    st = s12.l1_stats(P)
+    assert st["gap_same"] == 0.0 and st["gap_diff"] == 1.0 and st["gap_same_minus_diff"] == -1.0
