@@ -1,0 +1,47 @@
+\section{Data, Models and Measures}
+\label{sec:setup}
+
+\paragraph{Speech.}
+L2-ARCTIC \citep{zhao2018l2arctic} contains read English from 24 non-native speakers.
+There are four speakers for each of six first languages: Arabic, Mandarin, Hindi, Korean, Spanish and Vietnamese.
+For 3,599 utterances (about 150 per speaker), annotators marked every phone that was substituted, deleted or inserted.
+CMU ARCTIC \citep{kominek2004cmu} contains the same prompts read by native speakers of American English.
+We use four speakers (bdl, clb, rms, slt).
+\pending{Extra native CMU ARCTIC speakers, selected by listening; final count.}
+All recordings are 16~kHz.
+
+\paragraph{Models.}
+We test Whisper small, medium and large-v3 \citep{radford2023whisper}.
+Whisper is an encoder--decoder model.
+Its decoder generates the transcript token by token, attends to the encoder's output through cross-attention, and conditions on its own earlier tokens.
+We also test wav2vec2-large-960h \citep{baevski2020wav2vec}, an encoder with a character-level CTC output and no language model.
+\pending{VibeVoice-ASR: an 8B speech LLM (audio tokenizer + LLM decoder); behavioural results only.}
+All models decode greedily.
+Whisper is told that the language is English.
+
+\paragraph{Errors.}
+We normalize hypothesis and reference words in the same way (Unicode NFKC, lowercase, punctuation removed except word-internal apostrophes).
+We align each hypothesis to its reference with a minimum-edit-distance alignment.
+A reference word counts as an \emph{error} if it is substituted or deleted.
+
+\paragraph{Word classes.}
+Every annotated non-native word falls into one of two classes.
+A word is \emph{correctly pronounced} (\Ccls) if annotators marked none of its phones.
+A word is \emph{deviant} (\Dcls) if at least one phone was marked.
+Words read by native speakers form the class \Ncls.
+
+\paragraph{Matched positions and the penalty.}
+Because all speakers read the same prompts, each word token has a \emph{position}: a sentence and a word index within it.
+We compare classes only at positions where both classes occur.
+This holds the word, its neighbours, its frequency and its place in the sentence fixed.
+The \emph{accent penalty} is the error rate of \Ccls{} words minus the error rate of \Ncls{} words.
+We average the difference over matched positions, so that frequent positions do not dominate.
+Its sign and size were fixed as the primary measure before we looked at the data.
+As a check that the annotations are read correctly, deviant words should be wrong more often than correctly pronounced ones.
+
+\paragraph{Uncertainty.}
+There are only four native and 24 non-native speakers, so speakers are the main source of uncertainty.
+We use a two-level bootstrap with 1,000 replicates.
+Each replicate resamples speakers within each group, and then resamples utterances within each chosen speaker.
+We report 95\% percentile intervals.
+Rates are in percent and differences are in percentage points (``points'').

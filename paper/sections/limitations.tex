@@ -1,0 +1,31 @@
+\section*{Limitations}
+\label{sec:limitations}
+
+\paragraph{Few speakers.}
+L2-ARCTIC has 24 non-native speakers, and our main native comparison uses four CMU ARCTIC speakers.
+Our bootstrap resamples speakers, so the intervals reflect this, but the native group is small.
+\pending{Extra natives and the Speech Accent Archive replication, which has 1,243 speakers but only one paragraph.}
+
+\paragraph{Read speech in one language.}
+All speech is read English from scripted prompts.
+Spontaneous speech, other languages and other accents may behave differently.
+The six first languages of L2-ARCTIC do not cover the range of English accents.
+
+\paragraph{What ``correctly pronounced'' means.}
+Our class \Ccls{} relies on phone-level annotation by trained listeners.
+Annotators may miss subtle deviations, and they do not mark prosody.
+Some of the word effect could therefore reflect real but unmarked phonetic differences.
+We see this as part of our finding: accent features that listeners do not count as errors still cost recognition accuracy.
+
+\paragraph{Recording channel.}
+We matched the long-term spectrum, noise level and loudness, but not reverberation.
+Native error rates were almost unchanged by the matching, so we expect any remaining channel difference to be small.
+
+\paragraph{Splicing.}
+Splicing creates joins.
+We control for this by comparing spliced recordings only with other spliced recordings and by adjusting for cut loudness.
+The splice cost is large for wav2vec2, so its splicing results are less precise than Whisper's.
+
+\paragraph{Models.}
+Our mechanistic analyses cover Whisper only.
+\pending{VibeVoice-ASR results are behavioural.}

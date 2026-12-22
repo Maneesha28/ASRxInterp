@@ -1,0 +1,71 @@
+\section{Correctly Pronounced Words Are Misrecognized More}
+\label{sec:penalty}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/fig_penalty.pdf}
+\caption{The accent penalty.
+(a) Error rate of native words (\Ncls), correctly pronounced non-native words (\Ccls) and mispronounced non-native words (\Dcls), at matched positions.
+\Ccls{} words are wrong 3.2--3.3 times as often as \Ncls{} words in Whisper and 5.8 times as often in wav2vec2.
+(b) The penalty \Ccls$-$\Ncls{} with 95\% speaker-level bootstrap intervals, on the original recordings and after the native recordings were matched to the non-native recording channel (\S\ref{sec:channel}).}
+\label{fig:penalty}
+\end{figure*}
+
+\begin{table*}[t]
+\centering
+\small
+\input{tables/tab_penalty}
+\caption{Overall word error rate (WER) by group, word error rate of native (\Ncls) and correctly pronounced non-native (\Ccls) words at matched positions, and the accent penalty with 95\% intervals.
+The channel-matched column replaces the native recordings with versions matched to the non-native recording channel.
+There are 11,344 \Ncls{} word tokens at 2,836 positions and 19,158 \Ccls{} word tokens at 2,685 positions.}
+\label{tab:penalty}
+\end{table*}
+
+Figure~\ref{fig:penalty} and Table~\ref{tab:penalty} show the main result.
+In every model, correctly pronounced non-native words are misrecognized much more often than native readings of the same words.
+In Whisper large-v3, the error rate is 0.9\% for native words and 2.8\% for correctly pronounced non-native words.
+The penalty is 2.3 points [1.7, 2.9].
+It is 3.9 points in Whisper small, 2.9 in medium and 6.1 in wav2vec2.
+Every interval lies well above zero.
+The penalty is also positive against each of the four native speakers taken separately.
+
+The check behaves as expected.
+Mispronounced words are wrong far more often than correctly pronounced ones, by 6.8 points [4.0, 9.8] in large-v3 and by 7.6--13.8 points in the other models.
+So the annotations separate the two kinds of words, and correctly pronounced words are much closer to native words than mispronounced ones are.
+They are still far from native.
+
+The penalty shrinks with Whisper's size, from 3.9 to 2.3 points, but the ratio does not.
+In all three Whisper models, correctly pronounced words are wrong about 3.2 times as often as native words.
+Larger models reduce errors for both groups in roughly the same proportion.
+
+\subsection{The recording channel does not explain it}
+\label{sec:channel}
+
+The two corpora were recorded with different equipment and rooms.
+A model might simply do worse on the L2-ARCTIC channel.
+To test this, we transformed the native recordings to sound like L2-ARCTIC.
+We matched three properties: the long-term average spectrum, which reflects the microphone and room; the level of background noise; and loudness.
+Measured on the transformed audio, the difference in average spectrum fell from 2.6~dB to 0.8~dB.
+The signal-to-noise ratio of the native audio went from 35.7~dB to 24.3~dB, against 24.6~dB in L2-ARCTIC.
+We then decoded the transformed native audio and recomputed the penalty.
+
+Between 95\% and 99\% of the penalty remains (Table~\ref{tab:penalty}, last column).
+Native error rates barely changed, for example from 0.88\% to 0.93\% in large-v3.
+Channel differences of this size cannot produce a threefold gap.
+We did not match reverberation (see Limitations).
+All later experiments use the channel-matched native audio.
+
+\subsection{Accent around the word matters}
+\label{sec:context-corr}
+
+Two correlational analyses, both within the non-native speakers, suggest that the penalty depends on more than the word itself.
+We fit a logistic regression of the error of each \Ccls{} word on word frequency, word length, the number of deviant words within two words of it, and the speaker's overall rate of deviant words.
+In Whisper large-v3, each deviant neighbour raises the odds of an error by 20\% (odds ratio 1.20 [1.08, 1.33]).
+Speakers who mispronounce more words overall also make more errors on their correctly pronounced words (Spearman $\rho = 0.50$ across the 24 speakers).
+Because both comparisons are among non-native speakers recorded in the same way, the recording setup cannot explain them.
+They motivate the causal test in \S\ref{sec:splicing}.
+
+\subsection{Replication}
+\label{sec:replication}
+
+\pending{Table: tab\_replication (generated). (1) the penalty with all native CMU ARCTIC speakers selected by listening; (2) the Speech Accent Archive \citep{weinberger2015saa}: 1,243 speakers reading one paragraph, with narrow IPA transcriptions; word classes from the transcriptions (a word is deviant when its broad form differs from every form produced by at least two native speakers); (3) VibeVoice-ASR on both datasets.}

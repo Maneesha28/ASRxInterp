@@ -1,0 +1,98 @@
+\section{Word or Context? A Cross-Splicing Test}
+\label{sec:splicing}
+
+The correlations in \S\ref{sec:context-corr} leave two explanations open.
+Under the \emph{word} explanation, the correctly pronounced word itself carries accent cues that annotators did not mark, such as vowel quality, duration or rhythm, and these cues make it harder to recognize wherever it appears.
+Under the \emph{context} explanation, the model reacts to the accent of the surrounding speech and recognizes every word worse, even one that sounds native.
+Cross-splicing separates the two by holding the word audio fixed and changing only its context.
+
+\subsection{Design}
+
+A \emph{slot} is a word position.
+For each of 1,584 slots, we take one correctly pronounced non-native word (the L donor) and one native word (the N donor) at that position.
+We paste each donor word into four other speakers' recordings of the same sentence, replacing their word.
+Two of these \emph{hosts} are native and two are non-native.
+We also paste each word back into its own recording, which reproduces the original audio.
+This gives 10 recordings per slot and 15,840 recordings in total.
+Native donors and hosts use the channel-matched audio from \S\ref{sec:channel}.
+
+Word boundaries come from a CTC forced aligner based on wav2vec2 and the known transcript.
+Against the annotators' word times in L2-ARCTIC, the aligner's errors are mostly a constant shift: starts are a median 80~ms late and ends 40~ms early.
+We therefore cut midway between words rather than at word edges.
+Each join uses a 10~ms raised-cosine cross-fade.
+The pasted segment is scaled so that its word has the same RMS level as the host's word.
+
+We measure the error of the pasted word in four cells, named by word source and host type: LL, LN, NL and NN.
+For example, LN is a non-native word in a native host.
+The \emph{context effect} compares the same word audio in accented versus native hosts.
+It has one estimate for each word source, $\mathrm{CE_L} = \mathrm{LL}-\mathrm{LN}$ and $\mathrm{CE_N} = \mathrm{NL}-\mathrm{NN}$, and we average them.
+The \emph{word effect} compares non-native versus native words in the same type of host, $\mathrm{WE_N} = \mathrm{LN}-\mathrm{NN}$ and $\mathrm{WE_L} = \mathrm{LL}-\mathrm{NL}$, again averaged.
+The two effects add up exactly to the total, LL$-$NN.
+Every pasted word in a host changes voice for one word in both host types, so the cost of a voice change cancels in both comparisons.
+The context effect was the primary outcome, fixed before decoding.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/fig_splice.pdf}
+\caption{Cross-splicing.
+(a) Error rate of the pasted word in each cell, for 1,584 slots.
+(b) The word effect, the context effect, and the context effect on recordings in which every earlier word was recognized correctly (clean prefix), with 95\% intervals over non-native donor speakers and their slots.}
+\label{fig:splice}
+\end{figure*}
+
+\begin{table*}[t]
+\centering
+\small
+\input{tables/tab_splice}
+\caption{Word and context effects from cross-splicing, in points with 95\% intervals.
+The clean-prefix column keeps only recordings in which every word before the target was recognized correctly.
+The last column adjusts for the loudness at the cut points with a linear model.}
+\label{tab:splice}
+\end{table*}
+
+\subsection{Results}
+
+Figure~\ref{fig:splice} and Table~\ref{tab:splice} show the results.
+
+\paragraph{The word effect is robust.}
+A correctly pronounced non-native word is misrecognized more than a native word in the same kind of host.
+The word effect is 4.2 points [2.5, 6.0] in Whisper large-v3, 3.9--4.9 points in the smaller Whisper models, and 8.3 points in wav2vec2.
+It survives every robustness check in \S\ref{sec:robust}.
+So a large part of the penalty is carried by the word's own audio, even though annotators heard no mispronunciation in it.
+
+\paragraph{The context effect is smaller and partly carry-over.}
+The same word audio is also misrecognized more inside an accented recording.
+The context effect is 2.5 points [1.5, 3.5] in large-v3 and 3.6--4.5 points in the smaller Whisper models.
+In wav2vec2 it is 1.7 points, and its interval includes zero.
+Part of this effect could be carry-over.
+In Whisper, the decoder conditions on its own earlier output, and accented recordings produce more earlier errors.
+When we keep only recordings in which every earlier word was recognized correctly, the context effect falls to about half: 1.0 points [0.0, 2.2] in large-v3 and 1.9 points in medium and small.
+The word effect barely changes (4.0 points in large-v3).
+Restricting to clean prefixes selects easier recordings, more so among accented hosts, so this is a conservative estimate of the context effect.
+
+\paragraph{The effects do not add up.}
+The cells show an asymmetry.
+In large-v3, a native word goes from 1.7\% error in a native host to 6.2\% in an accented host.
+A non-native word barely changes between the two hosts (7.8\% versus 8.3\%).
+So accented context hurts a native-sounding word, but it adds little once the word itself already sounds accented.
+This pattern is what one would expect if the model reacts to the presence of accent cues anywhere in the input, and one source of cues is about as harmful as two.
+
+\paragraph{A hint from shared first languages.}
+In 409 of the 3,168 accented-host pairs, the host shares the non-native donor's first language.
+In these hosts, the non-native word is recognized about as well as the native word pasted into the same host.
+The gap is $-0.2$ points [$-5.3$, 4.7] in large-v3, against 2.5 points [0.7, 4.4] in hosts of another first language.
+The same pattern appears in all four models (Figure~\ref{fig:samel1} in the appendix).
+However, every interval for the difference includes zero, so we treat this only as a hint.
+If it holds, the model's difficulty is with a mismatch between the accent of a word and that of its surroundings, not with accent as such.
+
+\subsection{Robustness}
+\label{sec:robust}
+
+Splicing creates joins, and joins could cause errors.
+Pasting a native word into another native speaker's recording raises its error by 0.9 points in large-v3 (the splice cost).
+The splice cost is larger in non-native recordings, and it is larger in wav2vec2 (7.6 points for native recordings).
+Because every compared cell is spliced, the splice cost cancels in both effects.
+We tested whether cut quality could still bias them.
+Cuts in non-native recordings fall in quieter places than cuts in native recordings (median loudness 0.30 versus 0.42, on a scale from background to speech level), so non-native cuts are, if anything, cleaner.
+Adjusting for the loudness at all four cut points with a linear model leaves both effects unchanged (Table~\ref{tab:splice}).
+The appendix gives the full robustness results.

@@ -1,0 +1,45 @@
+\section{Introduction}
+\label{sec:intro}
+
+Automatic speech recognition (ASR) works worse for some groups of speakers than for others.
+Word error rates are higher for non-native speakers, for speakers of regional and ethnic varieties, and for some accents of English \citep{tatman2017gender,koenecke2020racial,feng2021quantifying,dichristofano2022global}.
+For non-native speech, a natural explanation is mispronunciation.
+A speaker whose first language lacks a sound will often replace it with a nearby one, and a model trained mostly on native speech may not map the replacement to the intended word.
+Under this explanation, the extra errors are confined to the words that were actually pronounced differently.
+
+We test this explanation directly.
+L2-ARCTIC \citep{zhao2018l2arctic} provides phone-level annotations for non-native read English.
+Annotators marked every sound that was substituted, deleted or inserted.
+This lets us select non-native words with no marked deviation, which we call \emph{correctly pronounced}.
+Because L2-ARCTIC and CMU ARCTIC \citep{kominek2004cmu} use the same prompts, we can compare each such word with native readings of the same word, at the same position, in the same sentence.
+If mispronunciation were the whole story, these words should be recognized about as well as the native readings.
+
+They are not.
+In Whisper small, medium and large-v3 \citep{radford2023whisper}, correctly pronounced non-native words are misrecognized about three times as often as the matched native words.
+In wav2vec~2.0 \citep{baevski2020wav2vec}, which has no language model, the ratio is almost six (\S\ref{sec:penalty}).
+We call the difference the \emph{accent penalty}.
+The penalty is not a recording artefact.
+When we make the native recordings sound like the non-native recording channel, 95--99\% of it remains.
+
+We then ask where the penalty comes from, using three kinds of evidence.
+\begin{itemize}
+\item \textbf{Cross-splicing} (\S\ref{sec:splicing}).
+We cut a correctly pronounced word out of a non-native recording and paste it into other speakers' recordings of the same sentence.
+We do the same with native words.
+Holding the word audio fixed while changing its context separates a \emph{word effect} from a \emph{context effect}.
+The word effect is robust in all four models.
+The context effect is smaller, and about half of it is carried over through earlier decoding errors.
+\item \textbf{The logit lens} (\S\ref{sec:lens}).
+We read out the decoder's prediction at every layer.
+The gap is already present when the word first becomes readable, and later layers shrink it.
+\item \textbf{Interventions} (\S\ref{sec:xattn}, \S\ref{sec:encoder}).
+Scaling the decoder's cross-attention to the audio does not reduce the penalty.
+\pending{Stage 13: removing an accent direction from encoder states does / does not remove it.}
+\end{itemize}
+
+Our contributions are the following.
+First, we isolate an accent penalty on correctly pronounced words, with matched positions, a control for the recording channel, and speaker-level uncertainty.
+Second, we show with cross-splicing that the penalty is mostly carried by the word's own audio rather than by its accented context.
+Third, we locate the penalty before the decoder, which explains why decoder-side changes do not remove it.
+\pending{Replication on the Speech Accent Archive and with VibeVoice-ASR, a model of a third architecture family.}
+We release code and per-word results.

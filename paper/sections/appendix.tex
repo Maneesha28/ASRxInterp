@@ -1,0 +1,38 @@
+\section{Cross-Splicing Robustness}
+\label{app:splice}
+
+\paragraph{Cut quality.}
+We measured the loudness at every cut point on a scale from 0 (the recording's background level, the 10th percentile of 20~ms frame levels) to 1 (its speech level, the 95th percentile).
+In non-native recordings, the median cut loudness was 0.30 and half the cuts were at or below 0.3.
+In native recordings, the median was 0.42 and 41\% of cuts were at or below 0.3.
+Restricting to slots in which all ten recordings have quiet cuts leaves only 49 slots in Whisper large-v3.
+There, the word effect is 7.1 points [1.0, 14.3] and the context effect is 6.1 points [$-1.5$, 15.3].
+These intervals are wide, but both estimates are larger than on all slots, not smaller.
+A linear model over all slots with the cut loudness of the host and the donor as covariates gives the same effects as the unadjusted analysis (Table~\ref{tab:splice}).
+
+\paragraph{Carry-over.}
+The share of recordings in which every word before the target was recognized correctly differs by cell in large-v3: 80\% for LL, 96\% for LN, 81\% for NL and 96\% for NN.
+Accented hosts produce more earlier errors, which the decoder conditions on.
+Table~\ref{tab:splice} reports the effects on clean-prefix recordings.
+
+\paragraph{Alignment.}
+The forced aligner's word boundaries differ from the annotators' by a median of 60~ms.
+The signed errors show that this is mostly a constant shift: starts are 80~ms late and ends 40~ms early.
+Because cuts are placed midway between neighbouring words, a constant shift moves the cut within the pause and rarely into a word.
+
+\paragraph{Same first language.}
+Figure~\ref{fig:samel1} shows, for each model, the difference between the non-native and native word pasted into the same accented host.
+The difference is shown separately for hosts that share the donor's first language and for hosts that do not.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\columnwidth]{figures/fig_same_l1.pdf}
+\caption{Non-native minus native word error in the same accented host, by whether the host shares the non-native donor's first language (409 of 3,168 pairs share it). Intervals are 95\%.}
+\label{fig:samel1}
+\end{figure}
+
+\section{Reproducibility}
+\label{app:repro}
+
+All figures, tables and numbers in this paper are generated from the result bundles by one script (\texttt{paper/analysis/make\_all.py}).
+\pending{Code release link; compute: one H200 GPU; total GPU hours.}

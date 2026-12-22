@@ -1,0 +1,29 @@
+\section{Discussion}
+\label{sec:discussion}
+
+\paragraph{Accent, not only mispronunciation.}
+The standard account of accent errors in ASR is that non-native speakers produce sounds the model has not learned to map to words.
+Our results show that this account is incomplete.
+Words that trained annotators judged to be pronounced correctly are still misrecognized about three times as often as native readings of the same words.
+Splicing shows that most of this penalty travels with the word's own audio.
+Such words still carry accent, in features that phone-level annotation does not mark, such as vowel quality, duration, intonation and voice quality.
+A recognizer that treats these features as evidence against a word is penalizing accent itself.
+
+\paragraph{Why decoder fixes do not work.}
+The penalty is visible in Whisper's decoder as soon as the word becomes readable.
+Late layers shrink it rather than create it, and scaling cross-attention does not change it.
+This locates the penalty in what the encoder provides.
+It also explains a practical observation.
+Methods that change how the decoder uses the audio, or that steer along a direction that predicts the speaker's group, address a different part of the model from the one that carries the penalty.
+\pending{Tie to Stage 13: whether the accent subspace, unlike the probe direction, removes the penalty.}
+
+\paragraph{What context contributes.}
+Context matters, but less than the word.
+About half of the context effect in Whisper disappears when we exclude earlier decoding errors.
+The other half remains, and it acts mainly on native-sounding words in accented recordings.
+Our same-first-language analysis hints that the remaining context effect comes from a mismatch between a word and its surroundings, but the intervals are too wide to settle this.
+
+\paragraph{Implications for evaluation.}
+Group-level word error rates mix two problems: errors on words pronounced differently, and errors on words pronounced correctly.
+The second problem cannot be fixed by teaching speakers or by modelling pronunciation variants.
+We suggest that fairness evaluations of ASR report errors on correctly pronounced words separately, when phone-level annotation is available.

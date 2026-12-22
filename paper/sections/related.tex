@@ -1,0 +1,33 @@
+\section{Related Work}
+\label{sec:related}
+
+\paragraph{Group disparities in ASR.}
+Several studies measure error rates by speaker group.
+\citet{tatman2017gender} found that YouTube's automatic captions were less accurate for some dialect regions and for women.
+\citet{koenecke2020racial} found that five commercial systems made about twice as many errors for Black speakers as for white speakers.
+\citet{feng2021quantifying} and \citet{dichristofano2022global} report differences by accent, age, gender and first language.
+These studies compare whole utterances or speakers.
+They show that a gap exists, but they cannot say whether it comes from words that were pronounced differently.
+We separate correctly pronounced words from mispronounced ones and compare them at matched positions.
+
+\paragraph{Accent inside ASR models.}
+\citet{prasad2020accents} probed an end-to-end recognizer and found that accent information is concentrated in particular layers.
+Analyses of self-supervised speech models find that phonetic and speaker information peak at different depths \citep{belinkov2017speech,pasad2021layerwise}.
+These studies show where accent can be decoded from a model.
+They do not show that this information causes errors.
+We connect the two through matched error rates, cross-splicing and interventions.
+
+\paragraph{Interpretability methods.}
+The logit lens applies a model's output layer to earlier layers to see which token each layer favours \citep{nostalgebraist2020logitlens}.
+Activation patching and causal mediation replace internal activations to test which components carry an effect \citep{vig2020causal,meng2022locating}.
+Linear concept erasure removes a direction or subspace from representations \citep{ravfogel2020inlp,belrose2023leace}.
+We use the logit lens on the decoder and a subspace intervention on the encoder.
+
+\paragraph{Cross-splicing.}
+Splicing a speech segment into a new context is a standard tool in phonetics for separating the contribution of a segment from its surroundings \citep{whalen1984subcategorical}.
+Human listeners adapt to a speaker's accent over a few sentences \citep{bradlow2008perceptual}.
+A model could in principle do the same, which would make context helpful rather than harmful.
+We use splicing to ask which way context acts in ASR models.
+
+% TODO: cite the published decoder/encoder steering work that reduces L2-ARCTIC errors (~20%),
+% and any work on Whisper representations of accent. Verify every entry in refs.bib.

@@ -1,0 +1,17 @@
+\begin{abstract}
+Speech recognizers make more errors on accented speech.
+The usual explanation is that accented speakers pronounce some sounds differently from the training data.
+We test whether this explanation is complete.
+We use phone-level annotations of non-native English to find words that annotators judged to be pronounced correctly.
+We then compare them with native readings of the same word at the same position in the same sentence.
+In three Whisper models and wav2vec~2.0, correctly pronounced non-native words are misrecognized three to six times as often as the native readings.
+Matching the native recordings to the non-native recording channel leaves 95--99\% of this gap.
+A cross-splicing experiment shows where the gap comes from.
+We paste the same word audio into native and accented recordings of the same sentence.
+Most of the gap travels with the word's own audio.
+A smaller part comes from the surrounding accented speech, and about half of that part is carried over through the decoder's earlier errors.
+Inside Whisper, the gap is already present when the word first becomes readable in the decoder.
+Making the decoder rely more strongly on the audio does not reduce it.
+\pending{Stage 13: one sentence on the encoder-direction intervention; Speech Accent Archive and VibeVoice replication.}
+Together, the results show that current recognizers penalize accent itself, not only mispronunciation, and that the penalty is formed before the decoder.
+\end{abstract}

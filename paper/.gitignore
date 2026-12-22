@@ -1,0 +1,9 @@
+analysis/.cache/
+analysis/__pycache__/
+*.aux
+*.log
+*.bbl
+*.blg
+*.fls
+*.fdb_latexmk
+*.out

@@ -1,0 +1,85 @@
+\section{Where Inside the Model?}
+\label{sec:inside}
+
+The splicing results show that most of the penalty travels with the word's audio.
+For Whisper, this still leaves two possibilities.
+The encoder could represent correctly pronounced accented words less clearly.
+Or the encoder could represent them well, and the decoder could fail to use that evidence, for example by trusting its language prior over the audio.
+We test the decoder side first and then the encoder.
+
+\subsection{The gap is present when the word becomes readable}
+\label{sec:lens}
+
+We apply the logit lens \citep{nostalgebraist2020logitlens} to Whisper's decoder.
+At each decoder layer, we pass the residual stream through the final layer norm and the output embedding.
+This shows which token the layer already favours.
+We use matched \Ncls{} and \Ccls{} words whose earlier words were all recognized correctly, so that the decoder's input is identical for both groups.
+We read out the probability of the word's first token, and whether it is the top prediction.
+We say that native words become \emph{readable} at the first layer where their top-1 rate reaches half of its final value.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/fig_logit_lens.pdf}
+\caption{Logit lens on matched words with identical, correct prefixes.
+The curves show the difference between correctly pronounced non-native and native words (\Ccls$-$\Ncls) at each decoder depth, with 95\% intervals.
+(a) Log-probability of the correct word's first token.
+(b) Share of words for which the correct token is the top prediction, in points.
+The top-1 gap is largest around the layer where native words become readable, and later layers shrink it.}
+\label{fig:lens}
+\end{figure*}
+
+Figure~\ref{fig:lens} shows the gap by depth.
+In early layers, neither group's word is readable, and the top-1 gaps are close to zero.
+In the middle layers of large-v3, accented words are briefly ahead, by up to 2.5 points.
+Around the layer where native words become readable, a clear gap opens in favour of native words in all three models.
+In Whisper large-v3, native words become readable at layer 25 of 32.
+There, the top-1 gap is $-2.0$ points [$-3.4$, $-0.8$].
+At the output it is $-1.1$ points [$-1.5$, $-0.7$].
+In medium the gap at the readable layer is $-7.3$ points, against $-1.7$ at the output.
+In small it is $-5.1$ points, against $-2.2$.
+So the final decoder layers do not create the gap.
+They reduce it.
+This is the opposite of what we would expect if late layers overrode good audio evidence with a language prior.
+It suggests that the decoder receives weaker evidence for correctly pronounced accented words from the start.
+
+\subsection{Relying more on the audio does not help}
+\label{sec:xattn}
+
+The logit lens is descriptive, so we also intervene.
+If the decoder under-uses the audio for accented speech, making it rely more on the audio should reduce the penalty.
+We multiply the output of every cross-attention block by a factor $\alpha$ during decoding, either in all decoder layers or only in the late layers where words become readable.
+A factor above 1 strengthens the audio's contribution to the residual stream, and a factor below 1 weakens it.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/fig_cross_attention.pdf}
+\caption{Change in the accent penalty when every cross-attention output is scaled by a factor, with 95\% intervals.
+No factor reduces the penalty.}
+\label{fig:xattn}
+\end{figure}
+
+No setting reduces the penalty (Figure~\ref{fig:xattn}).
+With $\alpha = 1.2$ in all layers, the change is between $-0.1$ and $+0.2$ points in the three models, and every interval includes zero.
+With $\alpha = 1.5$, errors rise for both groups and the penalty rises slightly.
+Weakening the audio ($\alpha = 0.8$) raises the penalty a little in Whisper small (0.7 points [0.3, 1.1]) and has no clear effect in the larger models.
+The decoder's weighting of the audio therefore matters little for the penalty.
+Together with the logit lens, this points upstream, to the encoder.
+
+\subsection{An accent direction in the encoder}
+\label{sec:encoder}
+
+We now test the encoder directly.
+For every word, we average Whisper's encoder states over the word's frames, using the word times from \S\ref{sec:splicing}.
+We do this at encoder blocks at depths 0.5, 0.75 and 1.0.
+On development speakers only, we estimate three kinds of direction.
+The \emph{accent direction} is the top singular vector of the per-position differences between \Ccls{} and \Ncls{} word states.
+It points from native to correctly pronounced accented words of the same type.
+We also take the top eight singular vectors as an \emph{accent subspace}.
+The \emph{probe direction} is the weight vector of a logistic regression that separates native from non-native speakers.
+As a control, we use a random eight-dimensional subspace.
+
+During decoding of held-out confirmation speakers, we intervene at one encoder block.
+On every frame inside the speech, we set the coordinates in the chosen subspace to their mean over native words, and leave everything else unchanged.
+If the penalty is carried by the accent subspace, this should reduce it while leaving native errors unchanged.
+
+\pending{Stage 13 results: figure fig\_stage13 (generated) and the numbers from analysis/numbers.md. Report (i) how much of the C$-$N difference the accent subspace captures on held-out speakers, (ii) the cosine between accent and probe directions, (iii) the change in penalty and in native error for each direction and depth, against the random control. The expected story, if confirmed: the accent subspace reduces the penalty and the probe direction does not, which explains why steering with accent probes has not helped.}

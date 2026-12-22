@@ -1,0 +1,46 @@
+% ACL 2027 submission (ARR, January 4, 2027 AoE). Long paper: 8 pages + unlimited references,
+% limitations, ethics and appendix.
+% Needs acl.sty and acl_natbib.bst from https://github.com/acl-org/acl-style-files (see README.md).
+\documentclass[11pt]{article}
+\usepackage[review]{acl}
+\usepackage{times}
+\usepackage{latexsym}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{microtype}
+\usepackage{inconsolata}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{amsmath}
+\usepackage{xcolor}
+
+% Text that waits for results still running on CHPC. Remove every \pending before submission:
+% grep -n pending sections/*.tex
+\newcommand{\pending}[1]{\textcolor{red}{[PENDING: #1]}}
+\newcommand{\Ncls}{\textsc{n}}
+\newcommand{\Ccls}{\textsc{c}}
+\newcommand{\Dcls}{\textsc{d}}
+
+\title{Correctly Pronounced, Still Misrecognized:\\Speech Recognizers Penalize Accent Itself}
+
+\author{Anonymous ACL submission}
+
+\begin{document}
+\maketitle
+\input{sections/abstract}
+\input{sections/introduction}
+\input{sections/related}
+\input{sections/setup}
+\input{sections/penalty}
+\input{sections/splicing}
+\input{sections/inside}
+\input{sections/discussion}
+\input{sections/limitations}
+\input{sections/ethics}
+
+\bibliography{refs}
+
+\appendix
+\input{sections/appendix}
+
+\end{document}

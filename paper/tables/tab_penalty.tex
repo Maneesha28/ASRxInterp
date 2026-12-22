@@ -1,0 +1,12 @@
+\begin{tabular}{lrrrrrl}
+\toprule
+& \multicolumn{2}{c}{WER (\%)} & \multicolumn{2}{c}{word error (\%)} & \multicolumn{2}{c}{penalty C$-$N (points)} \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}\cmidrule(lr){6-7}
+Model & native & non-nat. & N & C & original & channel-matched \\
+\midrule
+Whisper small & 3.3 & 15.1 & 1.5 & 4.9 & +3.9 [3.1, 4.9] & +3.8 [3.0, 4.8] \\
+Whisper medium & 2.8 & 12.2 & 1.2 & 3.7 & +2.9 [2.2, 3.7] & +2.9 [2.2, 3.7] \\
+Whisper large-v3 & 2.3 & 10.3 & 0.9 & 2.8 & +2.3 [1.7, 2.9] & +2.2 [1.6, 2.8] \\
+wav2vec2-large & 4.2 & 19.4 & 1.1 & 6.1 & +6.1 [4.9, 7.2] & +5.8 [4.6, 7.0] \\
+\bottomrule
+\end{tabular}
