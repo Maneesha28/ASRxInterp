@@ -73,6 +73,20 @@ def test_splice_self_is_identity_and_foreign_is_level_matched():
     assert np.allclose(y[:3800], h[:3800]) and np.allclose(y[-7800:], h[-7800:])
 
 
+def test_cut_level_separates_pauses_from_speech():
+    rng = np.random.default_rng(0)
+    x = _tone_utt(rng, 4).astype(np.float64)           # 0.3 s tone, 0.1 s near-silence, repeated
+    q = s12.cut_level(x, [0.35, 0.15, 0.75, 1.05])
+    assert q[0] < 0.2 and q[2] < 0.2                   # middle of a pause
+    assert q[1] > 0.8 and q[3] > 0.8                   # middle of a tone
+
+
+def test_prefix_ok():
+    ref = pd.DataFrame({"utt_id": ["u"] * 4, "ref_idx": [0, 1, 2, 3], "status": ["hit", "sub", "hit", "del"]})
+    D = pd.DataFrame({"utt_id": ["u"] * 4, "ref_idx": [0, 1, 2, 3]})
+    assert s12.prefix_ok(ref, D).tolist() == [True, True, False, False]
+
+
 def _tone_utt(rng, n_words, dur=0.3):
     x = []
     for k in range(n_words):
@@ -198,3 +212,13 @@ def test_build_and_analyze(corpus, monkeypatch):
     assert abs(E.loc["WE", "estimate"] - 0.02) < 0.02
     assert abs(E.loc["CE", "estimate"] + E.loc["WE", "estimate"] - E.loc["total", "estimate"]) < 1e-9
     assert "context matters more" in dict(rep.sections)["Verdict"]
+    # robustness checks. Cuts fall in the pauses, except the cut before the first word, which starts at time 0
+    # in the synthetic audio and so lands in the tone: only first-word slots are dropped as loud.
+    # No earlier word is wrong in this plant, so the prefix-clean subset keeps everything.
+    S = pd.read_csv(rep.dir / "robustness.csv").set_index("subset")
+    assert {"quiet_slots_0.3", "prefix_clean"} <= set(S.index)
+    assert S.loc["prefix_clean", "n"] == len(D2)
+    assert abs(S.loc["prefix_clean", "CE"] - E.loc["CE", "estimate"]) < 1e-9
+    assert S.loc["quiet_slots_0.3", "n"] == (D2.ref_idx != 0).sum()
+    assert abs(S.loc["quiet_slots_0.3", "CE"] - 0.06) < 0.03
+    assert "survives clean cuts" in dict(rep.sections)["Robustness verdict"]

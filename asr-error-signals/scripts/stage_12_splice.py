@@ -33,6 +33,14 @@ Primary outcome, fixed before seeing data: the context effect CE = (CE_L + CE_N)
 of the total. CE > 0 means the model reacts to the speaker's accent beyond the word itself.
 Secondary: the splice cost (NN - N self, LL - L self), errors on the other words of the sentence.
 
+Robustness checks (added after the first run, which found a larger splice cost for non-native recordings):
+  cut quality  loudness at every cut point, scaled from the recording's background (0) to its speech
+               level (1). Compared between native and non-native recordings, and the effects are
+               recomputed on slots whose every cut falls in a pause (<= quiet_cut, also 0.2 and 0.4).
+  carry-over   the effects recomputed on recordings in which every word before the target was
+               recognized correctly, so an earlier error cannot pull the target wrong. This selects
+               easier recordings, more so in accented hosts, so it is a conservative test of CE.
+
 Steps:
   align    word times for every L2-ARCTIC and CMU ARCTIC recording with a CTC forced aligner;
            checked against the annotators' word times in L2-ARCTIC (GPU recommended, ~10 min)
@@ -69,7 +77,7 @@ from aes.runlog import Report, seed_everything  # noqa: E402
 FADE_S = 0.01
 DEFAULTS = {"aligner": "facebook/wav2vec2-large-960h", "n_slots": 1600, "min_word_s": 0.10, "min_chars": 3,
             "native_corpus": "cmu_arctic_l2chan", "native_align_corpus": "cmu_arctic",
-            "max_boundary_err_s": 0.05}
+            "max_boundary_err_s": 0.05, "quiet_cut": 0.3}
 
 
 def sdir(cfg: Config) -> Path:
@@ -238,20 +246,25 @@ def _make(job):
     return uid, False
 
 
-def step_build(cfg, rep, args):
-    o = opts(cfg)
+def word_time_table(cfg, o):
+    """Word times keyed by the utterance ids the splices use, plus the manifests.
+    Native audio comes from the recording-matched copy (Stage 9); its word times are those of the original
+    recording, because the copy keeps the timing (same length, linear-phase filter). Copy ids are
+    "<copy corpus>/<speaker>/<file>" for original "<original corpus>/<speaker>/<file>"."""
     A = pd.read_parquet(sdir(cfg) / "alignments.parquet")
     man_l2 = load_manifest(cfg.paths, "l2arctic")
     man_n = load_manifest(cfg.paths, o["native_corpus"])
-    man_na = load_manifest(cfg.paths, o["native_align_corpus"])
-    # Native audio comes from the recording-matched copy (Stage 9); its word times are those of the original
-    # recording, because the copy keeps the timing (same length, linear-phase filter). Copy ids are
-    # "<copy corpus>/<speaker>/<file>" for original "<original corpus>/<speaker>/<file>".
     A_l2 = A[A.corpus == "l2arctic"]
     A_n = A[A.corpus == o["native_align_corpus"]].copy()
     A_n["utt_id"] = o["native_corpus"] + "/" + A_n.utt_id.str.split("/", n=1).str[1]
     A_n = A_n[A_n.utt_id.isin(set(man_n.utt_id))]
-    A2 = pd.concat([A_l2, A_n], ignore_index=True)
+    return pd.concat([A_l2, A_n], ignore_index=True), man_l2, man_n
+
+
+def step_build(cfg, rep, args):
+    o = opts(cfg)
+    A2, man_l2, man_n = word_time_table(cfg, o)
+    man_na = load_manifest(cfg.paths, o["native_align_corpus"])
     chk = man_n.head(20).merge(man_na.assign(utt_id=o["native_corpus"] + "/" + man_na.utt_id.str.split("/", n=1).str[1]),
                                on="utt_id", suffixes=("", "_orig"))
     same_len = [sf.info(a).frames * SR // sf.info(a).samplerate == len(load_audio(b, sb, eb))
@@ -349,6 +362,178 @@ def effects(T: pd.DataFrame) -> dict:
             "penalty_unspliced": Ls - Ns, "splice_cost_N": NN - Ns, "splice_cost_L": LL - Ls}
 
 
+def cut_level(x: np.ndarray, cuts, win_s: float = FADE_S, frame_s: float = 0.02) -> list[float]:
+    """Loudness at each cut point on a 0-1 scale: 0 = the recording's background level (10th percentile of
+    20 ms frame levels), 1 = its speech level (95th percentile). Measured over the cross-fade window
+    (cut +- win_s). Low values mean the cut falls in a pause; high values mean it cuts through speech.
+    Scaling by each recording's own background keeps it fair across recordings with different noise."""
+    fl, hop = int(frame_s * SR), int(frame_s * SR) // 2
+    db = lambda v: 10 * np.log10(np.mean(v ** 2) + 1e-12)  # noqa: E731
+    fr = np.array([db(x[i:i + fl]) for i in range(0, max(1, len(x) - fl + 1), hop)])
+    lo, hi = np.percentile(fr, 10), np.percentile(fr, 95)
+    w = int(win_s * SR)
+    out = []
+    for c in cuts:
+        k = int(round(c * SR))
+        seg = x[max(0, k - w):min(len(x), k + w)]
+        out.append(float(np.clip((db(seg) - lo) / max(hi - lo, 1e-6), 0, 1.5)) if len(seg) else np.nan)
+    return out
+
+
+def _cut_levels_job(job):
+    path, a, b, items = job
+    x = load_audio(path, a, b).astype(np.float64)
+    return [(u, i, *cut_level(x, (cs, ce))) for u, i, cs, ce in items]
+
+
+def cut_levels(cfg, D: pd.DataFrame, o) -> pd.DataFrame:
+    """Loudness at both cut points of every (recording, word) a splice cut out of or into."""
+    A2, man_l2, man_n = word_time_table(cfg, o)
+    need = pd.concat([D[["host_utt", "ref_idx"]].rename(columns={"host_utt": "utt_id"}),
+                      D[["donor_utt", "ref_idx"]].rename(columns={"donor_utt": "utt_id"})]).drop_duplicates()
+    T = need.merge(A2[["utt_id", "ref_idx", "cut_start", "cut_end"]], on=["utt_id", "ref_idx"], how="left")
+    paths = {}
+    for m in (man_l2, man_n):
+        paths.update({u: (p, a, b) for u, p, a, b in zip(m.utt_id, m.audio_path, m.start_s, m.end_s)})
+    jobs = [(*paths[u], list(zip(g.utt_id, g.ref_idx, g.cut_start, g.cut_end)))
+            for u, g in T.dropna().groupby("utt_id") if u in paths]
+    workers = max(1, int(os.environ.get("AES_WORKERS", os.cpu_count() or 2)))
+    with Pool(workers) as p:
+        res = p.map(_cut_levels_job, jobs, chunksize=16)
+    return pd.DataFrame([r for rr in res for r in rr], columns=["utt_id", "ref_idx", "q_start", "q_end"])
+
+
+def prefix_ok(ref: pd.DataFrame, D: pd.DataFrame) -> np.ndarray:
+    """True where every word before the target was recognized correctly, so no earlier error can carry over.
+    Uses Stage 8's prefix_clean (which also rules out insertions) for hit and sub targets; for a deleted
+    target, all earlier reference words must be hits."""
+    R = ref[ref.utt_id.isin(set(D.utt_id))]
+    bad = R[R.status != "hit"].groupby("utt_id").ref_idx.min()     # first reference word not recognized
+    pc = R.set_index(["utt_id", "ref_idx"]).prefix_clean if "prefix_clean" in R else None
+    st = R.set_index(["utt_id", "ref_idx"]).status
+    out = []
+    for u, t in zip(D.utt_id, D.ref_idx):
+        clean_before = bad.get(u, np.inf) >= t
+        if pc is not None and st.get((u, t)) in ("hit", "sub"):
+            out.append(bool(pc.get((u, t), False)) and clean_before)
+        else:
+            out.append(bool(clean_before))
+    return np.array(out)
+
+
+def effects_table(T: pd.DataFrame, nb: int, seed: int) -> pd.DataFrame:
+    pt = effects(T)
+    dist = pd.DataFrame([effects(b) for b in boot_cells(T.reset_index(drop=True), nb, seed)])
+    rows = []
+    for k, v in pt.items():
+        d = dist[k].dropna()
+        p = float(min(1.0, 2 * min((d <= 0).mean(), (d >= 0).mean()))) if len(d) else np.nan
+        rows.append({"quantity": k, "estimate": v, "ci_lo": d.quantile(0.025) if len(d) else np.nan,
+                     "ci_hi": d.quantile(0.975) if len(d) else np.nan, "p_boot": p})
+    return pd.DataFrame(rows)
+
+
+def _fmt(R: pd.DataFrame, k: str) -> str:
+    r = R.set_index("quantity").loc[k]
+    return f"{r.estimate:+.4f} [{r.ci_lo:+.4f}, {r.ci_hi:+.4f}]"
+
+
+def robustness(cfg, rep, D: pd.DataFrame, ref: pd.DataFrame, R_all: pd.DataFrame, nb: int, o) -> dict:
+    """Check 1: are the effects made by bad cuts? Check 2: is the context effect error carry-over?"""
+    thr = float(o.get("quiet_cut", 0.3))
+    out, rows = {}, []
+    def add(name, T, note):  # noqa: E306
+        if T.groupby(["word_src", "host_type"]).size().reindex(
+                [(w, h) for w in "LN" for h in ("L", "N", "self")]).fillna(0).min() < 30:
+            rows.append({"subset": name, "n_slots": T.slot.nunique(), "n": len(T), "note": "too few words"})
+            return None
+        R = effects_table(T, nb, cfg.seed)
+        r = R.set_index("quantity")
+        rows.append({"subset": name, "n_slots": T.slot.nunique(), "n": len(T),
+                     **{f"{k}{s}": r.loc[k, c] for k in ("CE", "WE", "context_share", "splice_cost_N",
+                                                          "splice_cost_L", "penalty_unspliced")
+                        for s, c in (("", "estimate"), ("_lo", "ci_lo"), ("_hi", "ci_hi"))}, "note": note})
+        write_table(R, rep.dir / f"effects_{name}")
+        return R
+
+    # ---- check 1: cut quality
+    try:
+        Q = cut_levels(cfg, D, o)
+    except Exception as e:  # noqa: BLE001
+        rep.add("Check 1: cut quality", f"not run: {e}")
+        Q = None
+    if Q is not None and len(Q):
+        write_table(Q, rep.dir / "cut_levels")
+        Q["grp"] = np.where(Q.utt_id.str.startswith("l2arctic/"), "L", "N")
+        Ql = Q.melt(id_vars=["utt_id", "ref_idx", "grp"], value_vars=["q_start", "q_end"], value_name="q")
+        by = Ql.groupby("grp").q.agg(median="median", p90=lambda v: v.quantile(0.9),
+                                     share_quiet=lambda v: (v <= thr).mean())
+        qd = {(u, i): max(a, b) for u, i, a, b in zip(Q.utt_id, Q.ref_idx, Q.q_start, Q.q_end)}
+        qmax = lambda u, i: qd.get((u, i), np.nan)  # noqa: E731
+        D = D.copy()
+        D["q_rec"] = [max(qmax(h, i), qmax(d, i)) for h, d, i in zip(D.host_utt, D.donor_utt, D.ref_idx)]
+        D["slot_q"] = D.groupby("slot").q_rec.transform("max")
+        sp = D[D.host_type != "self"]
+        eq = sp.assign(quiet=sp.q_rec <= thr).groupby(["word_src", "host_type", "quiet"]).err.agg(["size", "mean"])
+        rep.add("Check 1: cut quality",
+                f"Loudness at the cut points, on a 0-1 scale where 0 is the recording's background and 1 its "
+                f"speech level. A cut counts as quiet at <= {thr}. Non-native recordings: median "
+                f"{by.loc['L', 'median']:.2f}, 90th percentile {by.loc['L', 'p90']:.2f}, "
+                f"{by.loc['L', 'share_quiet']:.0%} of cuts quiet. Native recordings: median "
+                f"{by.loc['N', 'median']:.2f}, 90th percentile {by.loc['N', 'p90']:.2f}, "
+                f"{by.loc['N', 'share_quiet']:.0%} of cuts quiet.")
+        rep.add_table("Error of the pasted word by cut quality (spliced recordings only)",
+                      eq.reset_index().rename(columns={"size": "n", "mean": "err"}).round(4),
+                      note="quiet = all four cut points of the recording (two in the host, two in the donor) are quiet. "
+                           "If loud cuts have clearly higher error, cut quality matters for these results.")
+        out["cut_quality"] = by.reset_index().to_dict("records")
+        for t in sorted({0.2, thr, 0.4}):
+            add(f"quiet_slots_{t:g}", D[D.slot_q <= t],
+                f"slots whose every cut (all 10 recordings) is at or below {t:g}")
+    # ---- check 2: carry-over of earlier errors
+    D = D.copy()
+    D["prefix_ok"] = prefix_ok(ref, D)
+    pre = D.groupby(["word_src", "host_type"]).prefix_ok.mean()
+    add("prefix_clean", D[D.prefix_ok], "recordings in which every word before the target was recognized correctly")
+    if "slot_q" in D:
+        add(f"prefix_clean_and_quiet_{thr:g}", D[D.prefix_ok & (D.slot_q <= thr)], "both restrictions together")
+    S = pd.DataFrame(rows)
+    if len(S):
+        write_table(S, rep.dir / "robustness")
+        cols = [c for c in ["subset", "n_slots", "n", "CE", "CE_lo", "CE_hi", "WE", "WE_lo", "WE_hi",
+                            "context_share", "splice_cost_N", "splice_cost_L", "note"] if c in S]
+        rep.add_table("Effects under each restriction", S[cols].round(4),
+                      note="CE = context effect, WE = word effect, with 95% intervals. All words: CE "
+                           f"{_fmt(R_all, 'CE')}, WE {_fmt(R_all, 'WE')}. Restricting to recordings with a clean "
+                           "prefix selects the easier recordings, more so in accented hosts, so it tends to "
+                           "shrink CE: a CE that survives it is conservative.")
+    rep.add("Check 2: carry-over",
+            "Share of recordings in which every word before the target was recognized correctly, by cell: "
+            + ", ".join(f"{w}{h if h != 'self' else ' self'} {v:.0%}" for (w, h), v in pre.items()) + ".")
+    # verdict
+    sd = S.set_index("subset") if len(S) else pd.DataFrame()
+    lines = []
+    qn = f"quiet_slots_{thr:g}"
+    if qn in sd.index and "CE" in sd and pd.notna(sd.loc[qn].get("CE")):
+        q = sd.loc[qn]
+        lines.append(f"Cut quality: in slots where every cut is quiet ({int(q.n_slots)} slots), CE = {q.CE:+.4f} "
+                     f"[{q.CE_lo:+.4f}, {q.CE_hi:+.4f}] and WE = {q.WE:+.4f} [{q.WE_lo:+.4f}, {q.WE_hi:+.4f}]; "
+                     f"splice cost N {q.splice_cost_N:+.4f}, L {q.splice_cost_L:+.4f}. "
+                     + ("The context effect survives clean cuts." if q.CE_lo > 0 else
+                        "The context effect is not clearly above zero with clean cuts."))
+    if "prefix_clean" in sd.index and "CE" in sd and pd.notna(sd.loc["prefix_clean"].get("CE")):
+        q = sd.loc["prefix_clean"]
+        lines.append(f"Carry-over: with every earlier word correct, CE = {q.CE:+.4f} [{q.CE_lo:+.4f}, "
+                     f"{q.CE_hi:+.4f}]. " + ("The context effect is not just earlier errors carrying over."
+                                             if q.CE_lo > 0 else
+                                             "The context effect is not clearly above zero once earlier errors "
+                                             "are excluded, so carry-over may explain much of it."))
+    if lines:
+        rep.add("Robustness verdict", " ".join(lines))
+    out["robustness"] = S.to_dict("records")
+    return out
+
+
 def step_analyze(cfg, rep, args):
     nb = args.n_boot or cfg.probes["n_boot"]
     D = pd.read_parquet(sdir(cfg) / "design.parquet")
@@ -370,14 +555,7 @@ def step_analyze(cfg, rep, args):
     D = D.reset_index(drop=True)
 
     pt = effects(D)
-    dist = pd.DataFrame([effects(b) for b in boot_cells(D, nb, cfg.seed)])
-    rows = []
-    for k, v in pt.items():
-        d = dist[k].dropna()
-        p = float(min(1.0, 2 * min((d <= 0).mean(), (d >= 0).mean()))) if len(d) else np.nan
-        rows.append({"quantity": k, "estimate": v, "ci_lo": d.quantile(0.025) if len(d) else np.nan,
-                     "ci_hi": d.quantile(0.975) if len(d) else np.nan, "p_boot": p})
-    R = pd.DataFrame(rows)
+    R = effects_table(D, nb, cfg.seed)
     write_table(R, rep.dir / "effects")
     cells = D.groupby(["word_src", "host_type"]).agg(n=("err", "size"), err=("err", "mean"),
                                                      context_err=("context_err", "mean")).reset_index()
@@ -413,7 +591,8 @@ def step_analyze(cfg, rep, args):
     v += (f" Splice cost (native word into another native recording, minus the original): {sc.estimate:+.4f} "
           f"[{sc.ci_lo:+.4f}, {sc.ci_hi:+.4f}].")
     rep.add("Verdict", v)
-    write_json({"verdict": v, "effects": R.to_dict("records")}, rep.dir / "summary.json")
+    rob = robustness(cfg, rep, D, ref, R, nb, opts(cfg))
+    write_json({"verdict": v, "effects": R.to_dict("records"), **rob}, rep.dir / "summary.json")
 
     # robustness: does the original decode of the self recordings agree with this decode?
     try:
