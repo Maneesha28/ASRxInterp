@@ -217,6 +217,34 @@ against the L2-ARCTIC annotators' times. The verdict is in `reports/stage_12/spl
 Stage 7 also reports results by first language and by gender. These are descriptive only,
 because L2-ARCTIC has four speakers per first language.
 
+## The ACL batch: more speakers, a second dataset, a third model family
+
+**Step 8 downloads the new data, on a login node.** Compute nodes have no internet, so run
+`bash chpc/8_get_new_data.sh` on a login node. It does three things, and it skips whatever is
+already there. First, it converts all 18 CMU ARCTIC speakers and writes three short clips per
+new speaker to `$AES_OUTPUTS/listening`. Second, it downloads the Speech Accent Archive from
+OSF (about 1.4 GB, licence CC BY-NC-SA 4.0). Third, it builds a separate Python environment
+for VibeVoice-ASR at `$AES_SCRATCH/envs/vibevoice` and downloads the model (about 17 GB) to the
+scratch Hugging Face cache. VibeVoice needs a newer transformers than the main environment.
+
+**Then label the new CMU speakers by ear.** The corpus does not say which of its speakers are
+native speakers of American English. Copy the clips to your laptop, listen, and fill in the
+`native` column of `$AES_RAW/cmu_arctic/speaker_labels.csv` with yes, no or unsure. Only
+speakers marked yes are used as extra natives.
+
+**Step 9 runs the experiments, on the GPU node.** Run `bash chpc/9_new_experiments.sh`. It runs
+five parts in this order, and `PARTS="..."` picks a subset:
+
+- `data` cuts the archive readings into sentences, labels each word from the IPA
+  transcriptions, and builds the manifests.
+- `natives` reruns Stage 8 with all native CMU speakers, for each model.
+- `saa` runs Stage 8 on the Speech Accent Archive, for each model.
+- `stage13` runs the encoder-direction experiment on the Whisper models.
+- `vibevoice` transcribes everything with VibeVoice-ASR, then runs Stage 8 and Stage 12 on it.
+
+Then run `bash chpc/4_collect_results.sh` and send the bundle. If scratch has purged the
+downloads, rerun step 8.
+
 ## Options
 
 You set these as environment variables in front of the command. For example:

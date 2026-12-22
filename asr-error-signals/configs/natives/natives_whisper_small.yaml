@@ -1,0 +1,20 @@
+# Stage 8 with the extra native CMU ARCTIC speakers (corpus cmu_arctic_ext, the speakers marked native in
+# $AES_RAW/cmu_arctic/speaker_labels.csv). Same model and decoding as pilot_whisper_small, so the L2-ARCTIC and
+# CMU ARCTIC word tables of that run are reused (same words folder); only cmu_arctic_ext is decoded.
+# Hidden states are not stored (Stage 8 does not use them); the audio-removal pass stays on for P2 and P3.
+run_name: natives_whisper_small
+model: openai/whisper-small
+corpora: [l2arctic, cmu_arctic, cmu_arctic_ext]
+group_scheme: native            # native vs non-native is primary in the pilot
+seed: 13
+dtype: float16
+batch_size: 32
+num_workers: 6
+utts_per_shard: 4000            # ~36k words per shard (< 50,000 cap)
+decode: {num_beams: 1, do_sample: false, language: en, task: transcribe, max_new_tokens: 128}
+# all_layers: store every decoder layer for every word (~12 GB here). Stage 3 can then never pick a
+# layer that was not stored, and Stage 7 can profile all layers. Stage 4 still uses the seven depths.
+acts: {enabled: false}
+ablation: {enabled: true, n_avg_utts: 1000}
+a1: {enforce: false}            # A1 thresholds are for large-v3; see a1_whisper_large_v3.yaml
+budget: {stage12_gpu_hours: null, benchmark_utts: 500}   # no time limit (user decision 2026-12-05); the benchmark still reports projected hours

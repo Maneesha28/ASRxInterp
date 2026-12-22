@@ -1,0 +1,18 @@
+# Speech Accent Archive replication of Stage 8: native and non-native speakers read the same paragraph,
+# cut into its four sentences (scripts/saa_prepare.py); canonical/deviant word labels come from the
+# archive's narrow IPA transcriptions (outputs/word_labels/saa.parquet). Behavioural only: no hidden
+# states, no audio-removal pass (so P2 and P3 are not computed; P1 is the main outcome).
+run_name: saa_whisper_medium
+model: openai/whisper-medium
+batch_size: 32
+num_workers: 8
+utts_per_shard: 4000
+budget: {stage12_gpu_hours: null, benchmark_utts: 500}
+corpora: [saa]
+group_scheme: native
+seed: 13
+dtype: float16
+decode: {num_beams: 1, do_sample: false, language: en, task: transcribe, max_new_tokens: 128}
+acts: {enabled: false}
+ablation: {enabled: false}
+a1: {enforce: false}

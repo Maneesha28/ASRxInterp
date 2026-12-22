@@ -123,6 +123,44 @@ def build_cmu_arctic(raw: Path, seed: int) -> pd.DataFrame:
     return finalize(pd.DataFrame(rows), "cmu_arctic")
 
 
+def cmu_ext_speakers(raw: Path) -> dict[str, str]:
+    """Extra CMU ARCTIC speakers marked native=yes in $AES_RAW/cmu_arctic/speaker_labels.csv (written by
+    scripts/cmu_listening.py, filled in by ear): speaker -> accent note."""
+    import csv
+    lab = raw / "cmu_arctic" / "speaker_labels.csv"
+    if not lab.exists():
+        raise FileNotFoundError(f"{lab} missing: run scripts/cmu_listening.py and mark which speakers are native")
+    out = {r["speaker"].strip(): (r.get("accent") or "").strip() for r in csv.DictReader(lab.open())
+           if (r.get("native") or "").strip().lower() in {"yes", "y", "1", "true"} and r["speaker"].strip() not in CMU_SPEAKERS}
+    if not out:
+        raise FileNotFoundError(f"no speaker marked native=yes in {lab}")
+    return out
+
+
+def build_cmu_arctic_ext(raw: Path, seed: int) -> pd.DataFrame:
+    """Extra native CMU ARCTIC speakers (same prompts as L2-ARCTIC). Each speaker goes to one split by hash."""
+    root = raw / "cmu_arctic"
+    rows = []
+    for spk, accent in cmu_ext_speakers(raw).items():
+        etc = root / f"cmu_us_{spk}_arctic" / "etc" / "txt.done.data"
+        if not etc.exists():
+            print(f"[cmu_arctic_ext] WARNING speaker {spk} not converted")
+            continue
+        split = "development" if hash_unit("cmu-ext-split", seed, spk) < 0.5 else "confirmation"
+        for line in etc.read_text().splitlines():
+            m = _TXT_DONE.match(line.strip())
+            if not m:
+                continue
+            uid, text = m.groups()
+            wav = etc.parent.parent / "wav" / f"{uid}.wav"
+            if wav.exists():
+                rows.append({"utt_id": f"cmu_arctic_ext/{spk}/{uid}", "speaker_id": spk, "audio_path": str(wav),
+                             "start_s": np.nan, "end_s": np.nan, "duration_s": _duration(wav), "ref_text": text,
+                             "split": split, "native": True, "first_language": "English",
+                             "dialect_region": accent or None})
+    return finalize(pd.DataFrame(rows), "cmu_arctic_ext")
+
+
 def _merge_segments(seg: pd.DataFrame, max_s: float = 28.0) -> pd.DataFrame:
     """Merge adjacent segments from the same speaker in the same recording up to max_s."""
     seg = seg.sort_values(["audio_path", "start_s"]).reset_index(drop=True)
@@ -264,6 +302,8 @@ def build(corpus: str, raw: Path, seed: int, **kw) -> pd.DataFrame:
         return build_l2arctic(raw, seed)
     if corpus == "cmu_arctic":
         return build_cmu_arctic(raw, seed)
+    if corpus == "cmu_arctic_ext":
+        return build_cmu_arctic_ext(raw, seed)
     if corpus == "coraal" and not (raw / "coraal" / "aes_manifest_input.csv").exists():
         return build_coraal(raw, seed, cap_hours=kw.get("coraal_cap_hours", 20.0))
     if corpus == "edacc" and not (raw / "edacc" / "aes_manifest_input.csv").exists():

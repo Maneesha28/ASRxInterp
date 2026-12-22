@@ -1,0 +1,12 @@
+# VibeVoice-ASR (Microsoft; speech recognizer built on a large language model). Stage 8 on L2-ARCTIC with all native CMU ARCTIC speakers.
+# Transcripts come from scripts/decode_vibevoice.py (separate environment, transformers >= 5.3) and are
+# turned into word tables by scripts/hyps_to_words.py. No confidences or hidden states: behavioural only.
+run_name: vibevoice_arctic
+model: microsoft/VibeVoice-ASR-HF
+corpora: [l2arctic, cmu_arctic, cmu_arctic_ext]
+group_scheme: native
+seed: 13
+num_workers: 8
+acts: {enabled: false}
+ablation: {enabled: false}
+a1: {enforce: false}

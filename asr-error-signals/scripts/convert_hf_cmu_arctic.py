@@ -1,6 +1,7 @@
 #!/usr/bin/env python
-"""Fetch CMU ARCTIC (bdl, slt, clb, rms) from the Hugging Face copy MikhailT/cmu-arctic and write
-the original festvox layout the pipeline reads:
+"""Fetch CMU ARCTIC from the Hugging Face copy MikhailT/cmu-arctic and write the original festvox
+layout the pipeline reads. Default: the four US speakers of the pilot (bdl, slt, clb, rms); --all
+fetches all 18 speakers (the extra ones become corpus cmu_arctic_ext once you mark which are native):
 
   <out>/cmu_us_<spk>_arctic/wav/arctic_a0001.wav ...
   <out>/cmu_us_<spk>_arctic/etc/txt.done.data      ( arctic_a0001 "Author of the danger trail, ..." )
@@ -8,7 +9,7 @@ the original festvox layout the pipeline reads:
 Each parquet row embeds the original WAV file (16 kHz mono) and its original name, so the WAVs
 are written byte for byte. Run where there is internet (a CHPC login or compute node):
 
-  python scripts/convert_hf_cmu_arctic.py --out $AES_RAW/cmu_arctic
+  python scripts/convert_hf_cmu_arctic.py --out $AES_RAW/cmu_arctic [--all]
 """
 from __future__ import annotations
 
@@ -22,15 +23,20 @@ import soundfile as sf
 from huggingface_hub import snapshot_download
 
 SPEAKERS = ["bdl", "slt", "clb", "rms"]
+ALL_SPEAKERS = ["aew", "ahw", "aup", "awb", "axb", "bdl", "clb", "eey", "fem", "gka", "jmk", "ksp", "ljm", "lnh",
+                "rms", "rxr", "slp", "slt"]
 
 
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", required=True, help="target folder, normally $AES_RAW/cmu_arctic")
     ap.add_argument("--speakers", nargs="*", default=SPEAKERS)
+    ap.add_argument("--all", action="store_true", help="all 18 speakers")
     ap.add_argument("--cache", default=None, help="download folder (default: Hugging Face cache)")
     args = ap.parse_args()
     out = Path(args.out)
+    if args.all:
+        args.speakers = ALL_SPEAKERS
     d = Path(snapshot_download("MikhailT/cmu-arctic", repo_type="dataset", local_dir=args.cache,
                                allow_patterns=[f"data/{s}-*.parquet" for s in args.speakers]))
     for spk in args.speakers:
@@ -39,6 +45,9 @@ def main() -> int:
             print(f"{spk}: no parquet found", file=sys.stderr)
             return 1
         root = out / f"cmu_us_{spk}_arctic"
+        if (root / "etc" / "txt.done.data").exists():
+            print(f"{spk}: already converted ({root})")
+            continue
         (root / "wav").mkdir(parents=True, exist_ok=True)
         (root / "etc").mkdir(parents=True, exist_ok=True)
         lines, n, dur = [], 0, 0.0

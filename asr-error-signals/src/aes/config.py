@@ -213,6 +213,8 @@ def model_family(checkpoint: str) -> str:
         return "ctc"
     if "qwen2-audio" in c:
         return "qwen"
+    if "vibevoice" in c:
+        return "llm"          # decoded outside the pipeline (scripts/decode_vibevoice.py); behavioural stages only
     raise ValueError(f"Unknown model family for {checkpoint}")
 
 

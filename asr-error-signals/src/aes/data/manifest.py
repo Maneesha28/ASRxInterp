@@ -10,9 +10,9 @@ COLUMNS = [
     "ref_text", "sentence_id", "split", "native", "first_language", "dialect_region",
     "gender", "age_band", "ethnicity", "is_child", "has_phone_annotation", "slot_spans",
 ]
-CORPORA = ["l2arctic", "cmu_arctic", "sonos", "cv_matched", "fairspeech", "coraal", "edacc"]
+CORPORA = ["l2arctic", "cmu_arctic", "cmu_arctic_ext", "saa", "sonos", "cv_matched", "fairspeech", "coraal", "edacc"]
 EXTERNAL = {"fairspeech", "coraal", "edacc"}
-PARALLEL = {"l2arctic", "cmu_arctic", "cv_matched"}
+PARALLEL = {"l2arctic", "cmu_arctic", "cmu_arctic_ext", "cv_matched", "saa"}
 SPLITS = {"development", "confirmation", "external"}
 
 

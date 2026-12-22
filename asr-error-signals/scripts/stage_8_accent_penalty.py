@@ -121,7 +121,9 @@ def classified_words(cfg, rep, split: str = "all"):
     (N native, C canonical non-native, D deviant non-native), outcomes and matching key.
     Returns (None, False) if the run has no L2-ARCTIC data."""
     man = manifest(cfg)
-    if "l2arctic" not in set(man.corpus):
+    label_files = {c: cfg.paths.outputs / "word_labels" / f"{c}.parquet" for c in set(man.corpus) if c != "l2arctic"}
+    label_files = {c: f for c, f in label_files.items() if f.exists()}
+    if "l2arctic" not in set(man.corpus) and not label_files:
         return None, False
     ref, has_abl, refn = reference_table(cfg, man)
     ref = ref.merge(man[["utt_id", "spk", "split", "group", "corpus", "sentence_id", "has_phone_annotation",
@@ -129,12 +131,24 @@ def classified_words(cfg, rep, split: str = "all"):
     if split != "all":
         ref = ref[ref.split == split]
 
-    ann_utts = man[man.has_phone_annotation.fillna(False).astype(bool) & man.utt_id.isin(ref.utt_id)] \
-        .drop_duplicates("utt_id")
-    flags, n_fail = deviant_flags(ann_utts, refn)
-    rep.check("annotations read", n_fail == 0 and len(flags) > 0,
-              f"{len(ann_utts) - n_fail} of {len(ann_utts)} annotated utterances read; {len(flags)} words mapped")
+    ann_utts = man[man.has_phone_annotation.fillna(False).astype(bool) & man.utt_id.isin(ref.utt_id)
+                   & (man.corpus == "l2arctic")].drop_duplicates("utt_id")
+    flags, n_fail = deviant_flags(ann_utts, refn) if len(ann_utts) else ({}, 0)
+    if len(ann_utts):
+        rep.check("annotations read", n_fail == 0 and len(flags) > 0,
+                  f"{len(ann_utts) - n_fail} of {len(ann_utts)} annotated utterances read; {len(flags)} words mapped")
+    # other corpora: word labels written by their preparation script (e.g. scripts/saa_prepare.py --step labels)
+    extra = {}
+    for c, f in label_files.items():
+        L = pd.read_parquet(f)
+        L = L[L.utt_id.isin(set(ref.utt_id)) & L.deviant.notna()]
+        flags.update({(u, int(i)): int(d) for u, i, d in zip(L.utt_id, L.ref_idx, L.deviant)})
+        if "narrow_excess" in L:
+            extra.update({(u, int(i)): v for u, i, v in zip(L.utt_id, L.ref_idx, L.narrow_excess)})
+        rep.check(f"word labels read ({c})", len(L) > 0, f"{len(L)} labeled words from `{f}`")
     ref["deviant"] = [flags.get((u, i), np.nan) for u, i in zip(ref.utt_id, ref.ref_idx)]
+    if extra:
+        ref["narrow_excess"] = [extra.get((u, i), np.nan) for u, i in zip(ref.utt_id, ref.ref_idx)]
     ref["cls"] = np.where(ref.group == "native", "N",
                           np.where(ref.deviant == 0, "C", np.where(ref.deviant == 1, "D", None)))
     ref = ref[ref.cls.notna()].copy()
@@ -284,8 +298,15 @@ def main() -> int:
     if len(lono):
         piv = lono.pivot(index="id", columns="native_speaker", values="estimate_C_minus_this_native").reset_index()
         write_table(piv, rep.dir / "each_native_speaker")
-        rep.add_table("C - N against each native speaker alone (the result should not hinge on one voice)",
-                      piv.round(4))
+        if lono.native_speaker.nunique() <= 12:
+            rep.add_table("C - N against each native speaker alone (the result should not hinge on one voice)",
+                          piv.round(4))
+        else:
+            sm = lono.groupby("id").estimate_C_minus_this_native.agg(
+                n_native_speakers="size", share_positive=lambda v: float((v > 0).mean()), min="min",
+                median="median", max="max").reset_index()
+            rep.add_table("C - N against each native speaker alone, summarized over the native speakers "
+                          "(full table in each_native_speaker.csv)", sm.round(4))
 
     # ------------------------------------------------ accent in context (canonical words only)
     c = ref[ref.cls.isin(["C", "D"])].sort_values(["utt_id", "ref_idx"]).copy()
@@ -337,7 +358,62 @@ def main() -> int:
     if "canonical_log_audio_dep" in sp:
         trend["spearman_canonical_audio_dep_vs_spk_dev_rate"] = float(
             sp.canonical_log_audio_dep.corr(sp.spk_dev_rate, method="spearman"))
-    rep.add("Per-speaker trend (24 speakers)", "; ".join(f"{k} = {v:.3f}" for k, v in trend.items()))
+    rep.add(f"Per-speaker trend ({len(sp)} speakers)", "; ".join(f"{k} = {v:.3f}" for k, v in trend.items()))
+
+    # ------------------------------------------------ recording quality: P1 within thirds of the blind SNR estimate
+    snr = load_stage1(cfg)[2][["utt_id", "snr_est"]].drop_duplicates("utt_id") if "snr_est" not in m else None
+    mm = m.merge(snr, on="utt_id", how="left") if snr is not None else m
+    if mm.snr_est.notna().any():
+        mm = mm.copy()
+        mm["snr_bin"] = pd.qcut(mm.snr_est.rank(method="first"), 3, labels=["low", "mid", "high"])
+        st = []
+        for b, d in mm[mm.cls.isin(["C", "N"])].groupby("snr_bin", observed=True):
+            d = d.copy()
+            d["key_code"] = pd.factorize(d.key)[0]
+            pt, lo, hi, p = boot(d, lambda x: matched_diff(x, "err"), nb, cfg.seed)
+            st.append({"snr_third": b, "snr_range_db": f"{d.snr_est.min():.1f} to {d.snr_est.max():.1f}",
+                       "n_N": int((d.cls == "N").sum()), "n_C": int((d.cls == "C").sum()),
+                       "P1": pt, "ci_lo": lo, "ci_hi": hi})
+        st = pd.DataFrame(st)
+        write_table(st, rep.dir / "p1_by_snr")
+        rep.add_table("P1 within thirds of recording quality (blind SNR estimate, pooled over all words)", st.round(4),
+                      note="If the penalty were a recording-quality effect, it would vanish in the cleanest third.")
+
+    # ------------------------------------------------ accent the phoneme labels miss (Speech Accent Archive)
+    if "narrow_excess" in m and m.loc[m.cls == "C", "narrow_excess"].notna().sum() > 200:
+        cn = m[(m.cls == "C") & m.narrow_excess.notna()].copy()
+        cn["q"] = pd.qcut(cn.narrow_excess.rank(method="first"), 4, labels=["Q1 most native-like", "Q2", "Q3",
+                                                                            "Q4 least native-like"])
+        nat = m[m.cls == "N"]
+        qq = []
+        for q, d in cn.groupby("q", observed=True):
+            dd = pd.concat([d, nat])
+            dd["key_code"] = pd.factorize(dd.key)[0]
+            pt, lo, hi, p = boot(dd, lambda x: matched_diff(x, "err"), nb, cfg.seed)
+            qq.append({"narrow_excess_quarter": q, "n_C": len(d), "excess_mean": d.narrow_excess.mean(),
+                       "err_C": d.err.mean(), "P1": pt, "ci_lo": lo, "ci_hi": hi})
+        qq = pd.DataFrame(qq)
+        write_table(qq, rep.dir / "p1_by_narrow_excess")
+        rep.add_table("Canonical words by how accented their narrow transcription is (quarters of narrow_excess)",
+                      qq.round(4),
+                      note="All these words have native phonemes. narrow_excess = distance of the word's full narrow "
+                           "transcription (aspiration, length, nasalization, vowel detail) from native readings of the "
+                           "same word, minus the natives' own spread. If P1 rises across quarters, the penalty "
+                           "tracks accent that phoneme-level labels do not show.")
+        try:
+            import statsmodels.api as sm
+            from wordfreq import zipf_frequency
+            cn["word_freq"] = [zipf_frequency(w or "", "en") for w in cn.ref_word]
+            X = sm.add_constant(cn[["narrow_excess", "word_freq"]].astype(float))
+            fit = sm.Logit(cn.err.astype(float), X).fit(disp=0, cov_type="cluster",
+                                                         cov_kwds={"groups": pd.factorize(cn.spk)[0]})
+            ci = fit.conf_int().loc["narrow_excess"]
+            rep.add("Narrow-transcription accent and errors on canonical words",
+                    f"Logistic regression of error on narrow_excess (controlling word frequency, clustered by speaker): "
+                    f"coefficient {fit.params['narrow_excess']:+.3f} [{ci[0]:+.3f}, {ci[1]:+.3f}] log-odds per unit, "
+                    f"p = {fit.pvalues['narrow_excess']:.3g}, {len(cn)} words, {cn.spk.nunique()} speakers.")
+        except Exception as e:  # noqa: BLE001
+            rep.add("Narrow-transcription accent and errors on canonical words", f"model failed: {e}")
 
     # ------------------------------------------------ verdict, stated plainly
     def row(tag):
@@ -346,10 +422,13 @@ def main() -> int:
     p1 = row("P1")
     verdict = []
     if p1 is not None:
-        same_sign = len(lono) and (lono[lono.id == "P1"].estimate_C_minus_this_native > 0).all()
+        v = lono[lono.id == "P1"].estimate_C_minus_this_native.dropna() if len(lono) else pd.Series(dtype=float)
+        # few native speakers: every one must agree; many (Speech Accent Archive): at least 90% must
+        same_sign = len(v) and ((v > 0).all() if len(v) <= 12 else (v > 0).mean() >= 0.9)
         if p1.ci_lo > 0 and same_sign:
             verdict.append("P1 supports an accent penalty: correctly pronounced non-native words are wrong more "
-                           "often than native readings of the same words, against every native speaker.")
+                           "often than native readings of the same words, against every native speaker (with more "
+                           "than 12 native speakers: against at least 90% of them).")
         elif p1.ci_lo > 0:
             verdict.append("P1 is positive overall but not against every native speaker; treat as weak.")
         else:
