@@ -25,7 +25,7 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-API = "https://api.osf.io/v2/nodes/{node}/files/osfstorage/{folder}"
+WB = "https://files.osf.io/v1/resources/{node}/providers/osfstorage{path}"
 TEXT_NODE, AUDIO_NODE = "yh23d", "e2j5y"
 UA = {"User-Agent": "research-data-download/1.0"}
 
@@ -34,7 +34,7 @@ def get_json(url: str) -> dict:
     for k in range(8):
         THROTTLE.wait()
         try:
-            with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=60) as r:
+            with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=300) as r:
                 return json.load(r)
         except Exception as e:  # noqa: BLE001
             if k == 7:
@@ -47,21 +47,16 @@ def get_json(url: str) -> dict:
     raise RuntimeError
 
 
-def listing(node: str, folder: str = "") -> list[dict]:
-    """All entries of an OSF folder (follows pagination)."""
-    url = API.format(node=node, folder=(folder + "/") if folder else "") + "?page[size]=100"
-    out = []
-    while url:
-        d = get_json(url)
-        out += d["data"]
-        url = d["links"].get("next")
-    return out
+def listing(node: str, folder: str = "/") -> list[dict]:
+    """All entries of an OSF folder, from OSF's file server (WaterButler): one request per folder.
+    The paged v2 API (api.osf.io) was down or stalled on later pages; the file server was not."""
+    return get_json(WB.format(node=node, path=folder))["data"]
 
 
 def folder_id(node: str, name: str) -> str:
     for x in listing(node):
         if x["attributes"]["kind"] == "folder" and x["attributes"]["name"] == name:
-            return x["id"]
+            return x["attributes"]["path"]
     raise FileNotFoundError(f"folder {name} not found in osf.io/{node}")
 
 
