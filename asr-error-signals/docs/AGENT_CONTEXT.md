@@ -246,18 +246,12 @@ stage writes `reports/stage_<n>/<run>/report.md` with acceptance tests, a verdic
 
 **Data on the owner's laptop**, in `~/Downloads/manual_checking/` (macOS refuses to let the agent *list*
 `~/Downloads`, but direct paths work):
-- `saa/`: all 1,266 transcriptions, `speaker_information.xlsx`, and about 1,230 of about 1,715 FLAC files.
-  The total includes the ~470 untranscribed natives.
+- `saa/` (1.7 GB): **complete.** All 1,266 transcriptions, `speaker_information.xlsx`, and 1,716 FLAC
+  files: 1,243 transcribed speakers (185 native) plus 473 untranscribed natives. Every file matches
+  OSF's size. 23 transcribed speakers have no audio on OSF at all; this is expected.
 - `cmu_listening/`: 42 clips, 3 per extra speaker.
 - `cmu_arctic/`: the 14 extra speakers as WAVs, plus `speaker_labels.csv` (the `native` column is still
   empty).
-
-**A local download is running**, with two curl downloaders working from opposite ends of the job list.
-- Scripts and logs are in the agent's scratchpad: `saa_curl.py`, `saa_curl_rev.py`, `saa_curl.log`,
-  `saa_curl_rev.log`.
-- The FLAC listing is cached in `flac_listing.json`, built from `files.osf.io`.
-- If the scratchpad is gone, use `scripts/saa_download.py --out <dir> --gap 2` (on CHPC), or rebuild a
-  curl loop from the same listing.
 
 **On CHPC**, under `/scratch/general/vast/$USER/aes/`:
 - all 18 CMU speakers are converted, and listening clips are in `outputs/listening`;
