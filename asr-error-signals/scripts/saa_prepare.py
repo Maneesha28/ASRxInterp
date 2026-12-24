@@ -50,14 +50,16 @@ def out_dir(cfg) -> Path:
 
 
 def speakers(cfg) -> pd.DataFrame:
-    """Archive names with both a transcription and audio, with native flag and first language."""
+    """Archive names with audio and a phonetic transcription, plus native English speakers with audio only
+    (transcribed = False: no word labels; used as extra natives in a robustness check only)."""
     r = raw_dir(cfg)
     txt = {p.stem for p in (r / "txt").glob("*.txt")}
     aud = {p.stem: p for p in (r / "flac").glob("*.flac")}
-    names = sorted(txt & set(aud))
+    names = sorted((txt & set(aud)) | {n for n in aud if re.fullmatch(r"english\d+", n)})
     df = pd.DataFrame({"name": names, "audio_path": [str(aud[n]) for n in names]})
     df["first_language"] = [re.sub(r"\d+$", "", n) for n in names]
     df["native"] = df.first_language.eq("english")
+    df["transcribed"] = df.name.isin(txt)
     return df.merge(speaker_sheet(cfg), on="name", how="left")
 
 
@@ -73,9 +75,10 @@ def speaker_sheet(cfg) -> pd.DataFrame:
         print(f"[saa] speaker sheet not read ({e}); continuing without birthplace", flush=True)
         return empty
     cols = {c.lower(): c for c in x.columns}
-    key = next((cols[c] for c in cols if c in ("filename", "file", "speakerid", "speaker_id", "name")), None)
-    if key is None:   # find the column whose values look like archive names (letters + digits)
-        key = next((c for c in x.columns if x[c].astype(str).str.fullmatch(r"[a-z]+\d+").mean() > 0.5), None)
+    key = next((cols[c] for c in cols if c in ("speech_sample", "filename", "file", "name")), None)
+    if key is None:   # find the column whose values look like archive names (letters + digits, maybe .mp3)
+        key = next((c for c in x.columns
+                    if x[c].astype(str).str.fullmatch(r"[a-z]+\d+(\.\w+)?").mean() > 0.5), None)
     if key is None:
         print(f"[saa] speaker sheet: no file-name column among {list(x.columns)}", flush=True)
         return empty
@@ -92,9 +95,12 @@ def speaker_sheet(cfg) -> pd.DataFrame:
 def step_align(cfg, rep, args):
     from aes.align.forced import CTCAligner, word_times
     sp = speakers(cfg)
-    rep.add("Speakers", f"{len(sp)} readings with a transcription and audio: {int(sp.native.sum())} native English, "
-                        f"{int((~sp.native).sum())} non-native from {sp.loc[~sp.native, 'first_language'].nunique()} "
-                        f"first languages.")
+    tr = sp[sp.transcribed]
+    rep.add("Speakers", f"{len(tr)} readings with a phonetic transcription and audio: {int(tr.native.sum())} native "
+                        f"English, {int((~tr.native).sum())} non-native from "
+                        f"{tr.loc[~tr.native, 'first_language'].nunique()} first languages. Plus "
+                        f"{int((~sp.transcribed).sum())} native English readings without a transcription "
+                        "(robustness check only).")
     para = saa.paragraph_words()
     words = [w for _, _, w in para]
     sent_of = np.array([k for k, _, _ in para])
@@ -137,8 +143,10 @@ def step_align(cfg, rep, args):
                          "start_s": round(a0, 3), "end_s": round(a1, 3), "duration_s": round(a1 - a0, 3),
                          "ref_text": saa.SENTENCES[k], "split": split, "native": bool(r.native),
                          "first_language": r.first_language.capitalize(),
-                         "dialect_region": getattr(r, "birthplace", None), "has_phone_annotation": True})
+                         "dialect_region": getattr(r, "birthplace", None),
+                         "has_phone_annotation": bool(r.transcribed)})
         A.append({"name": r.name, "duration_s": dur, "w2v_wer": wer, "native": r.native,
+                  "transcribed": bool(r.transcribed),
                   "english_onset": getattr(r, "english_onset", np.nan)})
         if j % 100 == 0:
             print(f"[saa] align {j}/{len(sp)}", flush=True)
@@ -155,6 +163,7 @@ def step_align(cfg, rep, args):
 
 def step_labels(cfg, rep, args):
     sp = speakers(cfg)
+    sp = sp[sp.transcribed]
     r = raw_dir(cfg)
     T = {n: (r / "txt" / f"{n}.txt").read_text(encoding="utf-8", errors="replace") for n in sp.name}
     W = saa.word_table(T, set(sp.loc[sp.native, "name"]), max_cost=args.max_cost)

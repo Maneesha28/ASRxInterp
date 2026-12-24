@@ -116,18 +116,25 @@ def deviant_flags(ann_utts: pd.DataFrame, refn: pd.Series) -> tuple[dict, int]:
 
 
 # ------------------------------------------------------------------ word classes (shared with Stages 10 and 11)
-def classified_words(cfg, rep, split: str = "all"):
+def classified_words(cfg, rep, split: str = "all", keep_unchecked_natives: bool = False):
     """One row per reference word of native and annotated non-native utterances, with its class
     (N native, C canonical non-native, D deviant non-native), outcomes and matching key.
-    Returns (None, False) if the run has no L2-ARCTIC data."""
+    Returns (None, False) if the run has no L2-ARCTIC data.
+
+    Corpora with a word-label file (Speech Accent Archive): a word of a transcribed speaker counts only
+    if it lined up with the text (label file column `broad` present), for natives and non-natives alike,
+    so a word the speaker skipped or misread is not scored as a model error. Natives without a phonetic
+    transcription cannot be checked this way (native_checked = False); they are dropped unless
+    keep_unchecked_natives, and used only in Stage 8's robustness table."""
     man = manifest(cfg)
     label_files = {c: cfg.paths.outputs / "word_labels" / f"{c}.parquet" for c in set(man.corpus) if c != "l2arctic"}
     label_files = {c: f for c, f in label_files.items() if f.exists()}
     if "l2arctic" not in set(man.corpus) and not label_files:
         return None, False
     ref, has_abl, refn = reference_table(cfg, man)
-    ref = ref.merge(man[["utt_id", "spk", "split", "group", "corpus", "sentence_id", "has_phone_annotation",
-                         "audio_path", "first_language"]], on="utt_id")
+    cols = ["utt_id", "spk", "split", "group", "corpus", "sentence_id", "has_phone_annotation", "audio_path",
+            "first_language"] + (["dialect_region"] if "dialect_region" in man else [])
+    ref = ref.merge(man[cols], on="utt_id")
     if split != "all":
         ref = ref[ref.split == split]
 
@@ -138,10 +145,17 @@ def classified_words(cfg, rep, split: str = "all"):
         rep.check("annotations read", n_fail == 0 and len(flags) > 0,
                   f"{len(ann_utts) - n_fail} of {len(ann_utts)} annotated utterances read; {len(flags)} words mapped")
     # other corpora: word labels written by their preparation script (e.g. scripts/saa_prepare.py --step labels)
-    extra = {}
+    extra, usable, labeled_utts = {}, set(), set()
     for c, f in label_files.items():
         L = pd.read_parquet(f)
-        L = L[L.utt_id.isin(set(ref.utt_id)) & L.deviant.notna()]
+        L = L[L.utt_id.isin(set(ref.utt_id))]
+        labeled_utts |= set(L.utt_id)
+        if "broad" in L:
+            ok = L.broad.notna()
+            usable |= set(zip(L.utt_id[ok], L.ref_idx[ok].astype(int)))
+        else:
+            usable |= set(zip(L.utt_id, L.ref_idx.astype(int)))
+        L = L[L.deviant.notna()]
         flags.update({(u, int(i)): int(d) for u, i, d in zip(L.utt_id, L.ref_idx, L.deviant)})
         if "narrow_excess" in L:
             extra.update({(u, int(i)): v for u, i, v in zip(L.utt_id, L.ref_idx, L.narrow_excess)})
@@ -152,6 +166,19 @@ def classified_words(cfg, rep, split: str = "all"):
     ref["cls"] = np.where(ref.group == "native", "N",
                           np.where(ref.deviant == 0, "C", np.where(ref.deviant == 1, "D", None)))
     ref = ref[ref.cls.notna()].copy()
+    if label_files:
+        in_lab = ref.corpus.isin(list(label_files))
+        checked = ref.utt_id.isin(labeled_utts)
+        ok = np.array([(u, int(i)) in usable for u, i in zip(ref.utt_id, ref.ref_idx)], bool)
+        nat = ref.cls == "N"
+        ref["native_checked"] = np.where(in_lab & nat, checked, np.nan).astype(object)
+        drop = in_lab & nat & checked & ~ok                      # skipped or garbled by a transcribed native
+        n_unc = int((in_lab & nat & ~checked).sum())
+        rep.add("Words of transcribed speakers that did not line up with the text",
+                f"{int(drop.sum())} native words dropped (non-native words need a label anyway). "
+                f"Natives without a phonetic transcription: {n_unc} words "
+                f"({'kept' if keep_unchecked_natives else 'set aside for the robustness table'}).")
+        ref = ref[~drop & (keep_unchecked_natives | ~(in_lab & nat & ~checked))].copy()
 
     # per-word outcomes
     ref["err"] = (ref.status != "hit").astype(float)
@@ -243,10 +270,12 @@ def main() -> int:
             f"`{args.split}`. Primary outcomes P1-P3 were fixed before the data were looked at; "
             "see the script's docstring for how to read them.")
 
-    ref, has_abl = classified_words(cfg, rep, args.split)
-    if ref is None:
+    ref_all, has_abl = classified_words(cfg, rep, args.split, keep_unchecked_natives=True)
+    if ref_all is None:
         rep.add("Skipped", "This run has no L2-ARCTIC data.")
         return rep.finish()
+    unchecked = ref_all.get("native_checked", pd.Series(np.nan, index=ref_all.index)).eq(False)
+    ref = ref_all[~unchecked].copy()
     m, keys_n, keys_c = matched_positions(ref)
     counts = (m.groupby("cls").agg(words=("key", "size"), positions=("key", "nunique"), speakers=("spk", "nunique"),
                                    errors=("err", "sum"), subs=("sub", "sum")).reset_index())
@@ -378,6 +407,38 @@ def main() -> int:
         write_table(st, rep.dir / "p1_by_snr")
         rep.add_table("P1 within thirds of recording quality (blind SNR estimate, pooled over all words)", st.round(4),
                       note="If the penalty were a recording-quality effect, it would vanish in the cleanest third.")
+
+    # ------------------------------------------------ which natives (Speech Accent Archive): fixed before the run
+    if "native_checked" in ref_all and ref_all.native_checked.notna().any():
+        def p1_of(r):
+            mm_, _, _ = matched_positions(r)
+            if mm_.empty or (mm_.cls == "N").sum() == 0:
+                return None
+            mm_ = mm_[mm_.cls.isin(["C", "N"])]
+            pt_, lo_, hi_, _ = boot(mm_, lambda x: matched_diff(x, "err"), nb, cfg.seed)
+            return {"n_native_speakers": int(mm_.loc[mm_.cls == "N", "spk"].nunique()),
+                    "n_N": int((mm_.cls == "N").sum()), "n_C": int((mm_.cls == "C").sum()),
+                    "err_N": float(mm_.loc[mm_.cls == "N", "err"].mean()), "P1": pt_, "ci_lo": lo_, "ci_hi": hi_}
+        lab_nat = ref_all.native_checked.notna()
+        us = ref_all.get("dialect_region", pd.Series("", index=ref_all.index)).astype(str).str.strip().str.lower()
+        variants = [("main: natives with a phonetic transcription", ref),
+                    ("plus natives without a transcription", ref_all),
+                    ("US-born natives only (with a transcription)", ref[~lab_nat.loc[ref.index] | us.loc[ref.index].eq("usa")])]
+        vt = [{"natives": name, **r} for name, d in variants if (r := p1_of(d)) is not None]
+        # do untranscribed natives make more errors? (they cannot be checked for skipped words)
+        cmp_ = ref_all[lab_nat].copy()
+        cmp_["cls"] = np.where(cmp_.native_checked.eq(False), "U", "N")
+        cm, _, _ = matched_positions(cmp_.assign(cls=np.where(cmp_.cls == "U", "C", "N")))
+        if (cm.cls == "C").sum() and (cm.cls == "N").sum():
+            pt, lo, hi, _ = boot(cm, lambda x: matched_diff(x, "err"), nb, cfg.seed)
+            rep.add("Untranscribed minus transcribed natives (error rate, matched positions)",
+                    f"{pt:+.4f} [{lo:+.4f}, {hi:+.4f}]. Skipped or misread words count as errors for untranscribed "
+                    "natives only, so a positive difference is expected and makes the second row conservative.")
+        if vt:
+            vt = pd.DataFrame(vt)
+            write_table(vt, rep.dir / "p1_by_native_set")
+            rep.add_table("P1 by choice of native speakers (main row fixed in advance; the others are robustness checks)",
+                          vt.round(4))
 
     # ------------------------------------------------ accent the phoneme labels miss (Speech Accent Archive)
     if "narrow_excess" in m and m.loc[m.cls == "C", "narrow_excess"].notna().sum() > 200:

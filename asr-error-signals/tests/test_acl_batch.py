@@ -147,8 +147,10 @@ def test_subspace_hook_sets_speech_frames_to_the_native_mean():
 # ------------------------------------------------------------------ external transcripts -> Stage 8 with a label file
 @pytest.fixture
 def saa_like(tmp_path, monkeypatch):
-    """A Speech-Accent-Archive-like corpus: 6 natives, 10 non-natives, 4 sentences each; external transcripts
-    with errors planted on canonical non-native words; a word-label file."""
+    """A Speech-Accent-Archive-like corpus: 6 transcribed natives (3 US-born), 10 non-natives and 4 natives
+    without a transcription, 4 sentences each; external transcripts with errors planted on canonical non-native
+    words; a word-label file. Transcribed natives 'skip' some words (broad missing, always an error); these
+    must be dropped. Untranscribed natives have no label rows and a higher error rate."""
     for v in ("AES_ROOT", "AES_RAW", "AES_MANIFESTS", "AES_OUTPUTS", "AES_OVERRIDES"):
         monkeypatch.delenv(v, raising=False)
     from aes.align.normalize import split_reference
@@ -157,8 +159,9 @@ def saa_like(tmp_path, monkeypatch):
     man_dir, out = tmp_path / "m", tmp_path / "o"
     man_dir.mkdir()
     rows, hyps, labels = [], [], []
-    for s in range(16):
-        native = s < 6
+    for s in range(20):
+        native = s < 6 or s >= 16
+        transcribed = s < 16
         name = f"english{s}" if native else f"spanish{s}"
         p = tmp_path / "a" / f"{name}.wav"
         p.parent.mkdir(parents=True, exist_ok=True)
@@ -168,16 +171,18 @@ def saa_like(tmp_path, monkeypatch):
             rows.append({"utt_id": uid, "speaker_id": name, "audio_path": str(p), "start_s": 2.0 * k,
                          "end_s": 2.0 * k + 2.0, "duration_s": 2.0, "ref_text": sent,
                          "split": "development" if s % 2 else "confirmation", "native": native,
-                         "first_language": "English" if native else "Spanish", "has_phone_annotation": True})
+                         "first_language": "English" if native else "Spanish", "has_phone_annotation": transcribed,
+                         "dialect_region": "usa" if s < 3 else ("uk" if native else "spain")})
             words = split_reference(sent, "saa")[0]
             hyp = []
             for i, w in enumerate(words):
                 dev = None if native else int(rng.random() < 0.3)
-                p_err = 0.02 if native else (0.25 if dev else 0.10)
+                skipped = native and transcribed and rng.random() < 0.15
+                p_err = 1.0 if skipped else (0.06 if not transcribed else 0.02 if native else 0.25 if dev else 0.10)
                 hyp.append("zzz" if rng.random() < p_err else w)
-                if not native:
+                if transcribed:
                     labels.append({"utt_id": f"saa/{uid}", "ref_idx": i, "deviant": dev,
-                                   "narrow_excess": rng.random()})
+                                   "broad": None if skipped else "x", "narrow_excess": rng.random()})
             hyps.append({"utt_id": f"saa/{uid}", "hyp_text": " ".join(hyp)})
     M = pd.DataFrame(rows)
     M["utt_id"] = "saa/" + M.utt_id
@@ -203,14 +208,44 @@ def test_external_transcripts_feed_stage8_with_a_label_file(saa_like, monkeypatc
     assert hyps_to_words.main() == 0
     cfg = load_config(saa_like)
     w, d, u, _ = load_stage1(cfg)
-    assert len(u) == 64 and u.snr_est.notna().all() and w.conf_min.isna().all()
+    assert len(u) == 80 and u.snr_est.notna().all() and w.conf_min.isna().all()
     monkeypatch.setattr(sys, "argv", ["x", "--config", str(saa_like), "--n-boot", "100"])
     s8.main()
     rd = cfg.paths.reports / "stage_8" / "vv_t"
     R = pd.read_csv(rd / "decisive_tests.csv")
     p1 = R[(R.id == "P1") & (R.contrast == "C - N")].iloc[0]
-    assert 0.03 < p1.estimate < 0.15                              # planted: 0.10 - 0.02
+    assert 0.05 < p1.estimate < 0.12      # planted 0.10 - 0.02; skipped native words dropped, else P1 < 0
     dc = R[(R.id == "P1") & (R.contrast == "D - C (check)")].iloc[0]
     assert dc.estimate > 0.05                                     # planted: 0.25 - 0.10
     assert (rd / "p1_by_snr.csv").exists() and (rd / "p1_by_narrow_excess.csv").exists()
     assert "word labels read (saa)" in (rd / "report.md").read_text()
+    V = pd.read_csv(rd / "p1_by_native_set.csv").set_index("natives")
+    main, plus, us = V.iloc[0], V.iloc[1], V.iloc[2]
+    assert main.n_native_speakers == 6 and plus.n_native_speakers == 10 and us.n_native_speakers == 3
+    assert abs(main.P1 - p1.estimate) < 1e-9                      # main row = the primary analysis
+    assert plus.err_N > main.err_N and plus.P1 < main.P1           # untranscribed natives: conservative
+    assert main.err_N < 0.04                                       # skipped words are not counted
+
+
+def test_saa_speakers_include_untranscribed_natives_and_read_the_sheet(tmp_path):
+    import saa_prepare
+    raw = tmp_path / "raw" / "saa"
+    (raw / "txt").mkdir(parents=True)
+    (raw / "flac").mkdir()
+    for n in ["english1", "spanish1"]:
+        (raw / "txt" / f"{n}.txt").write_text("[pliz]")
+    for n in ["english1", "english2", "spanish1", "spanish2"]:
+        (raw / "flac" / f"{n}.flac").write_bytes(b"")
+    pd.DataFrame({"speakerid": [1, 2, 3, 4], "speech_sample": ["english1.mp3", "english2.mp3", "spanish1.mp3",
+                                                               "spanish2.mp3"],
+                  "country": ["usa", "uk", "spain", "mexico"], "onset_age": [0, 0, 8, 10]}
+                 ).to_excel(raw / "speaker_information.xlsx", index=False)
+
+    class C:
+        class paths:
+            pass
+    C.paths.raw = tmp_path / "raw"
+    sp = saa_prepare.speakers(C).set_index("name")
+    assert list(sp.index) == ["english1", "english2", "spanish1"]   # untranscribed non-native left out
+    assert sp.transcribed.to_dict() == {"english1": True, "english2": False, "spanish1": True}
+    assert sp.birthplace.to_dict() == {"english1": "usa", "english2": "uk", "spanish1": "spain"}

@@ -3,8 +3,8 @@
 
   transcriptions  osf.io/yh23d  folder transcription_texts  (~1,266 plain-text IPA files, UTF-8)
   speaker sheet   osf.io/yh23d  speaker_information.xlsx
-  audio           osf.io/e2j5y  folder flac_files            (lossless; only files with a transcription,
-                                                             unless --all-audio)
+  audio           osf.io/e2j5y  folder flac_files            (lossless; files with a transcription, plus native
+                                                             English readings without one; --all-audio: all)
 Licence: CC BY-NC-SA 4.0 (non-commercial research use; cite Weinberger, 2015, Speech Accent Archive).
 
 Writes  $AES_RAW/saa/txt/<name>.txt, $AES_RAW/saa/flac/<name>.flac, $AES_RAW/saa/speaker_information.xlsx
@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 import threading
 import time
@@ -114,7 +115,9 @@ def download(url: str, dest: Path, size: int | None, tries: int = 10) -> str:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", required=True, help="normally $AES_RAW/saa")
-    ap.add_argument("--all-audio", action="store_true", help="also audio without a transcription")
+    ap.add_argument("--all-audio", action="store_true", help="also non-native audio without a transcription")
+    ap.add_argument("--no-extra-natives", action="store_true",
+                    help="skip native English audio that has no transcription (robustness check data)")
     ap.add_argument("--workers", type=int, default=3)
     ap.add_argument("--gap", type=float, default=0.5,
                     help="seconds between requests, over all workers (OSF rate-limits fast clients)")
@@ -143,7 +146,8 @@ def main() -> int:
     for x in fl:
         a = x["attributes"]
         stem = a["name"].rsplit(".", 1)[0]
-        if a["kind"] == "file" and (args.all_audio or stem in names):
+        extra_native = not args.no_extra_natives and re.fullmatch(r"english\d+", stem) is not None
+        if a["kind"] == "file" and (args.all_audio or stem in names or extra_native):
             jobs.append((x["links"]["download"], out / "flac" / a["name"], a.get("size")))
             n_audio += 1
     print(f"{len(fl)} audio files listed, {n_audio} to fetch", flush=True)
